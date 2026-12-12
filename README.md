@@ -19,8 +19,8 @@ against a compromised release.
 
 ## Crates
 
-- `self-update`: the updater.
-- `self-update-protocol`: the serde types and names shared with the UI (`UpdateCommand`,
+- `tauri-self-update`: the updater.
+- `tauri-self-update-protocol`: the serde types and names shared with the UI (`UpdateCommand`,
   `UpdateStatus`); compiles to wasm32.
 
 ## Use
@@ -28,7 +28,7 @@ against a compromised release.
 ```rust
 use std::sync::Arc;
 
-use self_update::{
+use tauri_self_update::{
     AppIdentity, AssetNaming, GitHubRepo, GitHubSource, Updater, UpdaterConfig, Version,
 };
 
@@ -38,7 +38,7 @@ fn app() -> AppIdentity {
 
 fn main() {
     // First thing: the process may be the swap helper.
-    if let Some(exit_code) = self_update::helper::run_if_requested(&app()) {
+    if let Some(exit_code) = tauri_self_update::helper::run_if_requested(&app()) {
         std::process::exit(exit_code);
     }
 
@@ -48,7 +48,7 @@ fn main() {
         repo: GitHubRepo::new("example", "demo"),
         assets: AssetNaming::default(),
         current_version: Version::parse(version),
-        location: self_update::install_location(&app(), cfg!(debug_assertions)),
+        location: tauri_self_update::install_location(&app(), cfg!(debug_assertions)),
         data_dir: "/path/to/app/data".into(),
     };
     let source = Box::new(GitHubSource::new(&app(), version));

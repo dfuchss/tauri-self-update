@@ -30,4 +30,4 @@ pub use macos::*;
 pub use windows::*;
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-compile_error!("self-update supports macOS, Linux and Windows only");
+compile_error!("tauri-self-update supports macOS, Linux and Windows only");

@@ -42,7 +42,7 @@ jobs:
       - name: clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: clippy (protocol on wasm)
-        run: cargo clippy -p self-update-protocol --target wasm32-unknown-unknown -- -D warnings
+        run: cargo clippy -p tauri-self-update-protocol --target wasm32-unknown-unknown -- -D warnings
       - name: tests
         run: cargo test --workspace
 

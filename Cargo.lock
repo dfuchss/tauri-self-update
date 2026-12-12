@@ -396,28 +396,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "self-update"
-version = "0.1.0"
-dependencies = [
- "plist",
- "self-update-protocol",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "ureq",
- "xattr",
-]
-
-[[package]]
-name = "self-update-protocol"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "serde"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -492,6 +470,28 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "tauri-self-update"
+version = "0.1.0"
+dependencies = [
+ "plist",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tauri-self-update-protocol",
+ "tempfile",
+ "ureq",
+ "xattr",
+]
+
+[[package]]
+name = "tauri-self-update-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

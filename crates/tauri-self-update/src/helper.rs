@@ -117,8 +117,8 @@ fn detach(command: &mut Command) -> &mut Command {
 /// thing in `main`, before Tauri starts, and exit with the code:
 ///
 /// ```no_run
-/// let app = self_update::AppIdentity::new("Demo", "demo").bundle_identifier("org.example.demo");
-/// if let Some(exit_code) = self_update::helper::run_if_requested(&app) {
+/// let app = tauri_self_update::AppIdentity::new("Demo", "demo").bundle_identifier("org.example.demo");
+/// if let Some(exit_code) = tauri_self_update::helper::run_if_requested(&app) {
 ///     std::process::exit(exit_code);
 /// }
 /// ```

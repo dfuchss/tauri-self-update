@@ -38,7 +38,7 @@ pub use identity::AppIdentity;
 pub use location::InstallLocation;
 pub use native::install_location;
 pub use release::GitHubRepo;
-pub use self_update_protocol::{UpdateCommand, UpdateState, UpdateStatus};
 pub use service::{LogSink, StatusSink, Updater, UpdaterAction, UpdaterConfig};
 pub use source::{DirectorySource, Download, GitHubSource, ReleaseSource};
+pub use tauri_self_update_protocol::{UpdateCommand, UpdateState, UpdateStatus};
 pub use version::Version;

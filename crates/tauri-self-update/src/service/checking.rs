@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use self_update_protocol::UpdateState;
+use tauri_self_update_protocol::UpdateState;
 
 use super::{
     CheckDecision, HelperPlan, InstallLocation, Release, StageRequest, Updater, UpdaterAction,

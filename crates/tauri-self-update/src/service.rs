@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use self_update_protocol::{UpdateCommand, UpdateState, UpdateStatus};
+use tauri_self_update_protocol::{UpdateCommand, UpdateState, UpdateStatus};
 
 use crate::assets::{AssetNaming, Target};
 use crate::fs::{lock_ignoring_poison, now_ms};

@@ -1,6 +1,6 @@
 [package]
-name = "self-update-protocol"
-description = "The serde contract between the self-update core or Tauri plugin and an app's UI (wasm-safe)"
+name = "tauri-self-update-protocol"
+description = "The serde contract between the tauri-self-update core or Tauri plugin and an app's UI (wasm-safe)"
 edition.workspace = true
 rust-version.workspace = true
 version.workspace = true
