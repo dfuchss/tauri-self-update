@@ -65,6 +65,7 @@ impl Fixture {
             current_version: Version::parse(current),
             location,
             data_dir: self.data_dir(),
+            automatic_checks: true,
         };
         Updater::new(config, Box::new(source), Arc::new(|_| {}), Arc::new(|_| {}))
     }

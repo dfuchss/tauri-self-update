@@ -41,7 +41,8 @@ fn config<R: Runtime>(
         Some(dir) => dir.clone(),
         None => app.path().app_data_dir().map_err(io::Error::other)?,
     };
-    // A debug build updates itself only from a local release folder.
+    // A debug build updates itself only from a local release folder, and without one it asks
+    // GitHub only when the user checks by hand.
     let debug_build = cfg!(debug_assertions) && builder.dev_release_dir.is_none();
     Ok(UpdaterConfig {
         app: builder.app.clone(),
@@ -50,6 +51,7 @@ fn config<R: Runtime>(
         current_version: Version::parse(version),
         location: tauri_self_update::install_location(&builder.app, debug_build),
         data_dir,
+        automatic_checks: !debug_build,
     })
 }
 

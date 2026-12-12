@@ -47,6 +47,9 @@ pub struct UpdaterConfig {
     pub location: InstallLocation,
     /// `<app data>`: `updater.json` and `updates/` live there.
     pub data_dir: PathBuf,
+    /// Check on startup and periodically. `false` (e.g. a development build) leaves checking to
+    /// an explicit [`UpdateCommand::CheckNow`].
+    pub automatic_checks: bool,
 }
 
 /// What the app has to do after an [`UpdateCommand`].
@@ -205,6 +208,10 @@ impl Updater {
                 updater.clean_up_after_previous_run();
                 if updater.shared.config.current_version.is_none() {
                     updater.log("updater off: the app version is no release version");
+                    return;
+                }
+                if !updater.shared.config.automatic_checks {
+                    updater.log("updater: no automatic checks in this build");
                     return;
                 }
                 std::thread::sleep(STARTUP_DELAY);

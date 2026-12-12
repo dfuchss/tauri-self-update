@@ -161,6 +161,12 @@ A release without the asset of a machine is only announced there. For other name
 architectures pass `AssetNaming::custom(|target| ...)`: a function from the `Target` (OS,
 architecture, packaging) to the asset name, or `None` when the app ships nothing for it.
 
+### Development builds
+
+A debug build never replaces itself and never checks by itself: it asks GitHub only when the
+user clicks "Check now", so running the app during development stays offline. With a
+`dev_release_dir` it behaves like a release build against that folder.
+
 ### Trying an update locally
 
 Point `dev_release_dir` at a folder that holds what a release holds (the assets,
@@ -264,6 +270,7 @@ fn main() {
         current_version: Version::parse(version),
         location: tauri_self_update::install_location(&app(), cfg!(debug_assertions)),
         data_dir: "/path/to/app/data".into(),
+        automatic_checks: !cfg!(debug_assertions),
     };
     let source = Box::new(GitHubSource::new(&app(), version));
     let updater = Updater::new(config, source, Arc::new(|_line| {}), Arc::new(|_status| {}));
