@@ -182,6 +182,49 @@ them). The tag is `vX.Y.Z` and equals the package version. The macOS asset is a 
 `CFBundleShortVersionString` match the app and the release. [docs/RELEASING.md](docs/RELEASING.md)
 has the details and a GitHub Actions workflow to copy.
 
+### Setting up releases with GitHub Actions
+
+1. **Copy the workflow.** Take the workflow from
+   [docs/RELEASING.md](docs/RELEASING.md#github-actions-example) into
+   `.github/workflows/release.yml` and fill in its `env` block:
+
+   | Variable | Value |
+   |---|---|
+   | `PACKAGE` | the Cargo package of the app, so also the binary name |
+   | `APP_SLUG` | the slug of `AppIdentity::new(_, slug)`, the prefix of every asset |
+   | `APP_NAME` | the product name, so the `.app` is called `<APP_NAME>.app` |
+   | `BUNDLE_ID` | the `identifier` in `tauri.conf.json`, the same as `.bundle_identifier(..)` |
+   | `APP_DIR` | the folder holding `tauri.conf.json` |
+
+   Remove the build jobs for platforms you do not ship, along with their entries in the
+   `release` job's `needs`. On Linux, ship the `AppImage`, the plain binary, or both; the updater
+   replaces whichever one is running.
+2. **Keep the versions in step.** The tag `vX.Y.Z`, the Cargo version and the bundle version
+   (`tauri.conf.json` `version`, or none so Tauri takes the Cargo version) must all match. The
+   workflow's `version` job refuses a tag that differs, and the macOS job checks the built
+   bundle.
+3. **Let the workflow publish.** The `release` job needs `contents: write`; the workflow grants
+   it to that job alone, so the repository's default token permissions can stay read-only.
+   No secrets are needed beyond the built-in `GITHUB_TOKEN`.
+4. **Make the repository public.** The updater asks the GitHub API without a token
+   (`/repos/<owner>/<repo>/releases/latest`). It cannot see private repositories, and it shares
+   GitHub's limit of 60 unauthenticated requests per hour per IP, which a check every few hours
+   stays far below.
+5. **Release.** Bump the version, commit, then push a tag:
+
+   ```sh
+   git tag -s v1.2.0 -m "Release 1.2.0"
+   git push origin v1.2.0
+   ```
+
+   The workflow builds every platform, writes `SHA256SUMS` over all assets and creates the
+   release as *latest*. Apps pick it up at their next check.
+
+What the updater sees: only the release GitHub marks as **latest**. Drafts and pre-releases are
+never offered, so you can stage a release as a draft or pre-release and promote it once it is
+tested. A release without `SHA256SUMS`, or without a line for this machine's asset, is refused
+with a message in the UI.
+
 ## Limitations
 
 - Releases are unsigned. The checksum file guards against broken or swapped downloads, not
