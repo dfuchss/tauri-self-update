@@ -192,27 +192,17 @@ has the details and a GitHub Actions workflow to copy.
 
 ### Setting up releases with GitHub Actions
 
-1. **Copy the workflow.** Take the workflow from
-   [docs/RELEASING.md](docs/RELEASING.md#github-actions-example) into
-   `.github/workflows/release.yml` and fill in its `env` block:
-
-   | Variable | Value |
-   |---|---|
-   | `PACKAGE` | the Cargo package of the app, so also the binary name |
-   | `APP_SLUG` | the slug of `AppIdentity::new(_, slug)`, the prefix of every asset |
-   | `APP_NAME` | the product name, so the `.app` is called `<APP_NAME>.app` |
-   | `BUNDLE_ID` | the `identifier` in `tauri.conf.json`, the same as `.bundle_identifier(..)` |
-   | `APP_DIR` | the folder holding `tauri.conf.json` |
-
-   Remove the build jobs for platforms you do not ship, along with their entries in the
-   `release` job's `needs`. On Linux, ship the `AppImage`, the plain binary, or both; the updater
-   replaces whichever one is running.
+1. **Call the shared workflow.** `.github/workflows/release.yml` calls `tauri-build.yml` of
+   [dfuchss/actions](https://github.com/dfuchss/actions) with the app's Cargo package, product
+   name and bundle identifier; [docs/RELEASING.md](docs/RELEASING.md#github-actions) has the
+   caller. It builds macOS, Linux (`AppImage` and plain binary) and Windows; the updater
+   replaces whichever Linux variant is running.
 2. **Keep the versions in step.** The tag `vX.Y.Z`, the Cargo version and the bundle version
    (`tauri.conf.json` `version`, or none so Tauri takes the Cargo version) must all match. The
    workflow's `version` job refuses a tag that differs, and the macOS job checks the built
    bundle.
-3. **Let the workflow publish.** The `release` job needs `contents: write`; the workflow grants
-   it to that job alone, so the repository's default token permissions can stay read-only.
+3. **Let the workflow publish.** The calling job needs `contents: write`; grant it to that job
+   alone, so the repository's default token permissions can stay read-only.
    No secrets are needed beyond the built-in `GITHUB_TOKEN`.
 4. **Make the repository public.** The updater asks the GitHub API without a token
    (`/repos/<owner>/<repo>/releases/latest`). It cannot see private repositories, and it shares
