@@ -43,11 +43,11 @@ page instead.
 ```toml
 # src-tauri/Cargo.toml
 [dependencies]
-tauri-plugin-self-update = { git = "https://github.com/dfuchss/tauri-self-update", tag = "v0.1.0" }
+tauri-plugin-self-update = { git = "https://github.com/dfuchss/tauri-self-update", tag = "v0.1.1" }
 
 # the Leptos UI, if you use Leptos
 [dependencies]
-tauri-self-update-leptos = { git = "https://github.com/dfuchss/tauri-self-update", tag = "v0.1.0" }
+tauri-self-update-leptos = { git = "https://github.com/dfuchss/tauri-self-update", tag = "v0.1.1" }
 ```
 
 ### 2. Describe the app once and call the helper first
@@ -113,7 +113,9 @@ fn Settings() -> impl IntoView {
 }
 ```
 
-`UpdatesSection` renders nothing when the app has no updater. For an own UI use
+`UpdatesSection` renders nothing when the app has no updater. A demo page that the app shows
+in a real window calls `provide_offline_update_status()` instead: it shows the default status
+and `send` does nothing, so the demo never reaches the backend. For an own UI use
 `use_update_status() -> ReadSignal<Option<UpdateStatus>>` and `send(UpdateCommand)`. The
 section's markup uses the class names `updates-title`, `form`, `frow`, `toggle`, `flabel`,
 `fctl`, `hint`, `switch`, `update-state`, `ready`, `update-actions`, `btn`, `primary`, `note`
