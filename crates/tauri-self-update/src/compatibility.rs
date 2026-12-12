@@ -4,7 +4,7 @@
 //! library.
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::assets::{AssetNaming, Os, Packaging, Target};
 use crate::helper::HelperPlan;
@@ -75,26 +75,25 @@ fn the_convention_gives_atriums_asset_names() {
 
 #[test]
 fn the_helper_arguments_keep_their_flag_and_order() {
+    // Absolute on every platform, so the helper accepts them.
+    let root = std::env::temp_dir();
+    let install = root.join("Atrium.app");
+    let updates_dir = root.join("Atrium").join("updates");
     let plan = HelperPlan {
         app_pid: 4711,
-        install: PathBuf::from("/Applications/Atrium.app"),
-        updates_dir: PathBuf::from("/Users/u/Library/Application Support/Atrium/updates"),
+        install: install.clone(),
+        updates_dir: updates_dir.clone(),
         version: "0.8.0".into(),
     };
-    let expected: Vec<OsString> = [
-        "--atrium-apply-update",
-        "4711",
-        "/Applications/Atrium.app",
-        "/Users/u/Library/Application Support/Atrium/updates",
-        "0.8.0",
-    ]
-    .into_iter()
-    .map(OsString::from)
-    .collect();
+    let expected: Vec<OsString> = vec![
+        "--atrium-apply-update".into(),
+        "4711".into(),
+        install.clone().into_os_string(),
+        updates_dir.into_os_string(),
+        "0.8.0".into(),
+    ];
     assert_eq!(plan.to_args(&atrium()), expected);
-    let mut argv = vec![OsString::from(
-        "/Applications/Atrium.app/Contents/MacOS/atrium",
-    )];
+    let mut argv = vec![install.join("Contents/MacOS/atrium").into_os_string()];
     argv.extend(expected);
     assert_eq!(HelperPlan::from_args(&atrium(), argv), Some(Ok(plan)));
 }
