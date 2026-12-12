@@ -1,0 +1,39 @@
+[workspace]
+resolver = "3"
+members = ["crates/self-update-protocol", "crates/self-update"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.98"
+version = "0.1.0"
+license = "MIT"
+repository = "https://github.com/dfuchss/tauri-self-update"
+authors = ["Dominik Fuchß"]
+
+[workspace.dependencies]
+self-update-protocol = { path = "crates/self-update-protocol", version = "0.1.0" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+
+# Clean-code rules for every crate (each opts in with `lints.workspace = true`); thresholds
+# live in clippy.toml.
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused = { level = "deny", priority = -1 }
+dead_code = "deny"
+unreachable_pub = "warn"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cognitive_complexity = "warn"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+unwrap_used = "deny"
+# Allowed pedantic lints, with the reason:
+# - `assert!(x.is_empty())` reads better than comparing against a typed empty array
+assert_is_empty = "allow"
