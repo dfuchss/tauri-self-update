@@ -1,6 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/tauri-self-update-protocol", "crates/tauri-self-update"]
+members = [
+    "crates/tauri-self-update-protocol",
+    "crates/tauri-self-update",
+    "crates/tauri-plugin-self-update",
+]
 
 [workspace.package]
 edition = "2024"
@@ -12,6 +16,10 @@ authors = ["Dominik Fuchß"]
 
 [workspace.dependencies]
 tauri-self-update-protocol = { path = "crates/tauri-self-update-protocol", version = "0.1.0" }
+tauri-self-update = { path = "crates/tauri-self-update", version = "0.1.0" }
+tauri = { version = "2.13", default-features = false }
+tauri-plugin = "2.8"
+tauri-plugin-opener = "2.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"

@@ -1,0 +1,3 @@
+[default]
+description = "Lets the UI read the update status and send update commands."
+permissions = ["allow-get-status", "allow-command"]
