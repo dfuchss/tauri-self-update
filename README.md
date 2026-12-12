@@ -19,11 +19,42 @@ against a compromised release.
 
 ## Crates
 
-- `tauri-self-update`: the updater.
+- `tauri-self-update`: the updater (no Tauri dependency, usable by any Rust app).
 - `tauri-self-update-protocol`: the serde types and names shared with the UI (`UpdateCommand`,
   `UpdateStatus`); compiles to wasm32.
+- `tauri-plugin-self-update`: the Tauri v2 plugin around the updater; the only backend
+  dependency a Tauri app needs.
+- `tauri-self-update-leptos`: Leptos (csr, wasm) bindings: the status as a context and a
+  ready-made, styleable updates section.
+- `examples/minimal-app`: the smallest Tauri app using the plugin, with a plain HTML UI.
 
-## Use
+## Use in a Tauri app
+
+```rust
+use tauri_plugin_self_update::{AppIdentity, Builder, GitHubRepo, helper};
+
+fn app() -> AppIdentity {
+    AppIdentity::new("Demo", "demo").bundle_identifier("org.example.demo")
+}
+
+fn main() {
+    // First thing: the process may be the swap helper.
+    if let Some(exit_code) = helper::run_if_requested(&app()) {
+        std::process::exit(exit_code);
+    }
+    tauri::Builder::default()
+        .plugin(Builder::new(app(), GitHubRepo::new("example", "demo")).build())
+        .run(tauri::generate_context!())
+        .expect("run the app");
+}
+```
+
+Grant the window the permission `self-update:default`, and show the status with
+`<UpdatesSection/>` of the Leptos crate or with `window.__TAURI__` (commands
+`plugin:self-update|get_status` and `plugin:self-update|command`, event
+`self-update://status`). Step by step: [docs/INTEGRATION.md](docs/INTEGRATION.md).
+
+## Use without Tauri
 
 ```rust
 use std::sync::Arc;
@@ -59,17 +90,20 @@ fn main() {
 }
 ```
 
-Each release has to publish the assets and a `SHA256SUMS` file (`sha256sum` output over
-them). The macOS bundle must carry the configured bundle identifier and the release version
-as `CFBundleShortVersionString`.
+What a release has to contain (assets, `SHA256SUMS`, macOS bundle, tags), with a GitHub
+Actions example: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Development
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy -p tauri-self-update-leptos --target wasm32-unknown-unknown -- -D warnings
+cargo test
 ```
+
+The Leptos crate is wasm-only and not a default member of the workspace; building the example
+app on Linux needs the WebKitGTK packages (see the CI workflow).
 
 ## License
 
