@@ -1,0 +1,20 @@
+[package]
+name = "minimal-app"
+description = "The smallest Tauri v2 app that updates itself with tauri-plugin-self-update"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+tauri = "2.13"
+tauri-plugin-self-update = { path = "../../crates/tauri-plugin-self-update" }
+
+[build-dependencies]
+tauri-build = "2"
+
+[lints]
+workspace = true

@@ -5,6 +5,7 @@ members = [
     "crates/tauri-self-update",
     "crates/tauri-plugin-self-update",
     "crates/tauri-self-update-leptos",
+    "examples/minimal-app",
 ]
 # The Leptos crate is wasm-only: keep it out of plain `cargo build` and `cargo test`.
 default-members = [
