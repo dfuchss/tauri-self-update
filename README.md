@@ -1,12 +1,20 @@
 # tauri-self-update
 
-Self-update for Rust and Tauri apps from GitHub Releases on macOS, Linux and Windows.
+Self-update for Rust and Tauri v2 apps from GitHub Releases on macOS, Linux and Windows.
 
-The updater checks the latest release of your GitHub repository, downloads the asset for the
-running machine, verifies it against the release's `SHA256SUMS` and stages it next to the
-installation. When the user applies the update, the app quits and a helper (the installed app
-itself, started with `--<slug>-apply-update`) swaps the installation: on Linux in one atomic
-rename, on macOS and Windows with a rollback on failure. macOS opens the app again.
+## How it works
+
+The updater checks the latest release of your GitHub repository (drafts and pre-releases are
+ignored) shortly after startup and every few hours, or when the user asks. If the release is newer, it
+downloads the asset for the running machine, verifies it against the release's `SHA256SUMS`
+and stages it next to the installation (`<install>.new-update`); the running installation is
+never written. The UI shows the status ("available", "downloading", "ready"). When the user
+applies the update, the app quits and a helper, the installed app itself started with
+`--<slug>-apply-update`, waits for the exit and swaps the installations: on Linux in one atomic
+rename, on macOS and Windows with a rollback on failure. On macOS the helper opens the app
+again; on Linux and Windows the user starts it.
+
+## Platforms and packaging
 
 | platform | release asset (default naming) | updates itself when |
 |---|---|---|
@@ -14,21 +22,38 @@ rename, on macOS and Windows with a rollback on failure. macOS opens the app aga
 | Linux | `<slug>-linux-<arch>.AppImage` or `<slug>-linux-<arch>` | it runs as the `AppImage` or the plain program, in a folder the user may write to |
 | Windows | `<slug>-windows-<arch>.exe` | it runs as the downloaded executable, in a folder the user may write to |
 
-Releases are unsigned; the checksum file guards against broken or swapped downloads, not
-against a compromised release.
+`<arch>` is `x86_64` or `aarch64`. Where an app cannot update itself (for example a macOS
+bundle outside the Applications folders), the status says why and the UI offers the release
+page instead.
 
 ## Crates
 
-- `tauri-self-update`: the updater (no Tauri dependency, usable by any Rust app).
-- `tauri-self-update-protocol`: the serde types and names shared with the UI (`UpdateCommand`,
-  `UpdateStatus`); compiles to wasm32.
-- `tauri-plugin-self-update`: the Tauri v2 plugin around the updater; the only backend
-  dependency a Tauri app needs.
-- `tauri-self-update-leptos`: Leptos (csr, wasm) bindings: the status as a context and a
-  ready-made, styleable updates section.
-- `examples/minimal-app`: the smallest Tauri app using the plugin, with a plain HTML UI.
+| crate | use it for |
+|---|---|
+| `tauri-plugin-self-update` | **A Tauri v2 app's backend.** The only backend dependency needed; it re-exports `AppIdentity`, `GitHubRepo`, `AssetNaming` and `helper`. |
+| `tauri-self-update-leptos` | A Leptos 0.8 (csr, wasm) UI: the status as a context and a ready-made updates section. |
+| `tauri-self-update-protocol` | Another Rust/wasm UI: the serde types and names (`UpdateCommand`, `UpdateStatus`, command and event names). |
+| `tauri-self-update` | The updater itself, without Tauri; for apps with another framework. |
+| `examples/minimal-app` | The smallest Tauri app using the plugin, with a plain HTML UI. |
 
-## Use in a Tauri app
+## Quick start (Tauri v2)
+
+### 1. Dependencies
+
+```toml
+# src-tauri/Cargo.toml
+[dependencies]
+tauri-plugin-self-update = { git = "https://github.com/dfuchss/tauri-self-update", tag = "v0.1.0" }
+
+# the Leptos UI, if you use Leptos
+[dependencies]
+tauri-self-update-leptos = { git = "https://github.com/dfuchss/tauri-self-update", tag = "v0.1.0" }
+```
+
+### 2. Describe the app once and call the helper first
+
+The process may be the swap helper, which has no window and must run before anything else
+(also before a single-instance lock):
 
 ```rust
 use tauri_plugin_self_update::{AppIdentity, Builder, GitHubRepo, helper};
@@ -38,23 +63,138 @@ fn app() -> AppIdentity {
 }
 
 fn main() {
-    // First thing: the process may be the swap helper.
     if let Some(exit_code) = helper::run_if_requested(&app()) {
         std::process::exit(exit_code);
     }
-    tauri::Builder::default()
-        .plugin(Builder::new(app(), GitHubRepo::new("example", "demo")).build())
-        .run(tauri::generate_context!())
-        .expect("run the app");
+    // ... step 3
 }
 ```
 
-Grant the window the permission `self-update:default`, and show the status with
-`<UpdatesSection/>` of the Leptos crate or with `window.__TAURI__` (commands
-`plugin:self-update|get_status` and `plugin:self-update|command`, event
-`self-update://status`). Step by step: [docs/INTEGRATION.md](docs/INTEGRATION.md).
+The name is shown to the user. The slug becomes part of file names and the helper argument
+(ASCII letters, digits, `-`, `_`). The bundle identifier (macOS) must be the `identifier` of
+`tauri.conf.json`.
 
-## Use without Tauri
+### 3. Register the plugin
+
+```rust
+tauri::Builder::default()
+    .plugin(Builder::new(app(), GitHubRepo::new("example", "demo")).build())
+    .run(tauri::generate_context!())
+    .expect("run the app");
+```
+
+The plugin takes the running version from the app's package info, starts the updater, sends
+every status as the event `self-update://status`, opens release pages in the browser (through
+`tauri-plugin-opener`, which it brings along) and starts the helper when the app exits after
+the user chose to update.
+
+### 4. Capability
+
+```json
+{
+  "identifier": "default",
+  "windows": ["main"],
+  "permissions": ["self-update:default"]
+}
+```
+
+### 5. UI
+
+With Leptos (the app sets `withGlobalTauri: true`):
+
+```rust
+use leptos::prelude::*;
+use tauri_self_update_leptos::{Labels, UpdatesSection, provide_update_status};
+
+#[component]
+fn Settings() -> impl IntoView {
+    provide_update_status();
+    view! { <UpdatesSection labels=Labels::english("Demo") /> }
+}
+```
+
+`UpdatesSection` renders nothing when the app has no updater. For an own UI use
+`use_update_status() -> ReadSignal<Option<UpdateStatus>>` and `send(UpdateCommand)`. The
+section's markup uses the class names `updates-title`, `form`, `frow`, `toggle`, `flabel`,
+`fctl`, `hint`, `switch`, `update-state`, `ready`, `update-actions`, `btn`, `primary`, `note`
+and `error`; `Labels` holds every text (templates with `{app}`, `{version}`, ...).
+
+Without Leptos, with plain JavaScript (or any UI through `window.__TAURI__`):
+
+```js
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+listen("self-update://status", (event) => render(event.payload));
+invoke("plugin:self-update|get_status").then(render); // null: no updater
+invoke("plugin:self-update|command", { command: { type: "check_now" } });
+```
+
+Commands (`type`): `check_now`, `set_auto_check` (with `enabled`), `apply_update`,
+`open_release_page`. Rust UIs use the types of `tauri-self-update-protocol`.
+
+## Configuration reference
+
+All options belong to the plugin `Builder`:
+
+| method | effect | default |
+|---|---|---|
+| `Builder::new(app, repo)` | the app and the GitHub repository to update from | required |
+| `.assets(AssetNaming)` | how release assets are named | the convention below |
+| `.data_dir(PathBuf)` | where state and downloads live (`updater.json`, `updates/`) | the app's data directory |
+| `.dev_release_dir(Option<PathBuf>)` | releases from a local folder instead of GitHub; a debug build then updates itself | `None` (GitHub) |
+| `.log(LogSink)` | receives the updater's log lines | discarded |
+| `.on_quit(\|app\| ..)` | quits the app when the user applies an update (run your own shutdown, then end the app) | `app.exit(0)` |
+| `.emit_to(label)` | sends status events only to the window with this label | all windows |
+
+### Asset names
+
+For the slug `demo`, the default `AssetNaming` expects:
+
+| target | asset |
+|---|---|
+| macOS `aarch64` / `x86_64` | `demo-macos-arm64.zip` / `demo-macos-x86_64.zip` |
+| Linux `AppImage` | `demo-linux-<arch>.AppImage` |
+| Linux plain binary | `demo-linux-<arch>` |
+| Windows | `demo-windows-<arch>.exe` |
+
+A release without the asset of a machine is only announced there. For other names or
+architectures pass `AssetNaming::custom(|target| ...)`: a function from the `Target` (OS,
+architecture, packaging) to the asset name, or `None` when the app ships nothing for it.
+
+### Trying an update locally
+
+Point `dev_release_dir` at a folder that holds what a release holds (the assets,
+`SHA256SUMS`) plus the `release.json` of GitHub's `releases/latest` response. Every download
+URL is served from the file named like its last path segment. The example app reads the
+folder from `DEMO_DEV_RELEASE_DIR`:
+
+```rust
+Builder::new(app(), repo)
+    .dev_release_dir(std::env::var_os("DEMO_DEV_RELEASE_DIR").map(PathBuf::from))
+    .build()
+```
+
+## Releasing
+
+Every release needs the assets named as above and a `SHA256SUMS` file (`sha256sum` output over
+them). The tag is `vX.Y.Z` and equals the package version. The macOS asset is a zip of the
+`.app` made with `ditto -c -k --keepParent`, whose bundle identifier and
+`CFBundleShortVersionString` match the app and the release. [docs/RELEASING.md](docs/RELEASING.md)
+has the details and a GitHub Actions workflow to copy.
+
+## Limitations
+
+- Releases are unsigned. The checksum file guards against broken or swapped downloads, not
+  against a compromised release.
+- macOS: the app updates itself only from `/Applications` or `~/Applications`.
+- Linux: only as an `AppImage` or the plain program, in a folder the user may write to.
+- Windows: only as the single downloaded executable (no installer), in a folder the user may
+  write to.
+- Downgrades never happen: only a release newer than the running version is offered.
+- Pre-release versions (`1.0.0-rc.1`) turn the updater off in that build; only `x86_64` and
+  `aarch64` have default asset names.
+
+## Use without Tauri (core crate)
 
 ```rust
 use std::sync::Arc;
@@ -89,9 +229,6 @@ fn main() {
     // UpdaterAction; call `updater.launch_pending_helper()` when the app exits.
 }
 ```
-
-What a release has to contain (assets, `SHA256SUMS`, macOS bundle, tags), with a GitHub
-Actions example: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Development
 
