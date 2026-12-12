@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use protocol::UpdateState;
+use self_update_protocol::UpdateState;
 
 use super::{
     CheckDecision, HelperPlan, InstallLocation, Release, StageRequest, Updater, UpdaterAction,
@@ -28,7 +28,8 @@ impl Updater {
     }
 
     fn check_and_stage(&self, current: Version) -> Result<(), String> {
-        let release = Release::parse(&self.shared.source.latest_release()?)?;
+        let repo = &self.shared.config.repo;
+        let release = Release::parse(&self.shared.source.latest_release(repo)?, repo)?;
         self.change_settings(|settings| settings.last_check_ms = now_ms());
         if let Some(release) = &release {
             lock_ignoring_poison(&self.shared.page_url).clone_from(&release.page_url);
@@ -36,7 +37,8 @@ impl Updater {
         let decision = decide(
             current,
             release.as_ref(),
-            &self.shared.config,
+            &self.shared.config.location,
+            self.shared.asset_name.as_deref(),
             self.staged(),
         );
         self.log(&format!(
@@ -55,7 +57,8 @@ impl Updater {
                 self.set_state(ready_or(self.staged(), UpdateState::UpToDate));
             }
             CheckDecision::ManualOnly { reason } => self.set_status(|status| {
-                status.manual_reason = Some(native::manual_only_text(&reason));
+                status.manual_reason =
+                    Some(native::manual_only_text(&self.shared.config.app, &reason));
                 status.state = UpdateState::Available { version };
             }),
             CheckDecision::AlreadyStaged => self.set_state(UpdateState::Ready { version }),
@@ -78,6 +81,7 @@ impl Updater {
         let version = release.version.to_string();
         let updates_dir = self.shared.files.updates_dir();
         let request = StageRequest {
+            app: &self.shared.config.app,
             release,
             asset_name,
             install,

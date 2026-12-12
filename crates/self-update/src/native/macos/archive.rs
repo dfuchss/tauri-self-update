@@ -238,27 +238,24 @@ mod tests {
     #[cfg_attr(not(target_os = "macos"), ignore = "needs macOS ditto")]
     fn lists_the_entries_of_a_ditto_zip() {
         let dir = tempfile::tempdir().unwrap();
-        let app = dir.path().join("Atrium.app");
+        let app = dir.path().join("Demo.app");
         std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
-        std::fs::write(app.join("Contents/MacOS/atrium"), "binary").unwrap();
-        std::os::unix::fs::symlink("MacOS/atrium", app.join("Contents/link")).unwrap();
-        let zip = dir.path().join("atrium.zip");
+        std::fs::write(app.join("Contents/MacOS/demo"), "binary").unwrap();
+        std::os::unix::fs::symlink("MacOS/demo", app.join("Contents/link")).unwrap();
+        let zip = dir.path().join("demo.zip");
         ditto_zip(&app, &zip);
         let entries = list_entries(&std::fs::read(&zip).unwrap()).unwrap();
         let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
-        assert!(
-            names.contains(&"Atrium.app/Contents/MacOS/atrium"),
-            "{names:?}"
-        );
+        assert!(names.contains(&"Demo.app/Contents/MacOS/demo"), "{names:?}");
         let link = entries
             .iter()
-            .find(|entry| entry.name == "Atrium.app/Contents/link")
+            .find(|entry| entry.name == "Demo.app/Contents/link")
             .unwrap();
         assert!(link.is_symlink());
         check_entries(&entries).unwrap();
         let target = dir.path().join("extracted");
         extract(&zip, &target).unwrap();
-        assert!(target.join("Atrium.app/Contents/MacOS/atrium").is_file());
+        assert!(target.join("Demo.app/Contents/MacOS/demo").is_file());
     }
 
     #[test]
@@ -273,8 +270,8 @@ mod tests {
             assert!(check_entries(&[entry(name, 0o100_644)]).is_err(), "{name}");
         }
         let fine = [
-            entry("Atrium.app/", 0o40_755),
-            entry("Atrium.app/a..b", 0o100_644),
+            entry("Demo.app/", 0o40_755),
+            entry("Demo.app/a..b", 0o100_644),
         ];
         check_entries(&fine).unwrap();
     }
@@ -282,24 +279,24 @@ mod tests {
     #[test]
     fn refuses_entries_below_a_symlink() {
         let entries = [
-            entry("Atrium.app/escape", 0o120_755),
-            entry("Atrium.app/escape/file", 0o100_644),
+            entry("Demo.app/escape", 0o120_755),
+            entry("Demo.app/escape/file", 0o100_644),
         ];
         assert!(check_entries(&entries).is_err());
         let sibling = [
-            entry("Atrium.app/link", 0o120_755),
-            entry("Atrium.app/linked-file", 0o100_644),
+            entry("Demo.app/link", 0o120_755),
+            entry("Demo.app/linked-file", 0o100_644),
         ];
         check_entries(&sibling).unwrap();
     }
 
-    /// An extraction root with `Atrium.app/Contents/MacOS/atrium` and the given links
+    /// An extraction root with `Demo.app/Contents/MacOS/demo` and the given links
     /// (relative to the root) and their targets.
     fn tree_with_links(links: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        let macos = dir.path().join("Atrium.app/Contents/MacOS");
+        let macos = dir.path().join("Demo.app/Contents/MacOS");
         std::fs::create_dir_all(&macos).unwrap();
-        std::fs::write(macos.join("atrium"), "binary").unwrap();
+        std::fs::write(macos.join("demo"), "binary").unwrap();
         for (link, target) in links {
             std::os::unix::fs::symlink(target, dir.path().join(link)).unwrap();
         }
@@ -309,19 +306,19 @@ mod tests {
     #[test]
     fn symlinks_must_stay_inside() {
         let inside = [
-            ("Atrium.app/Contents/link", "MacOS/atrium"),
-            ("Atrium.app/Contents/link", "../Contents/Info.plist"),
-            ("Atrium.app/link", "./Contents"),
-            ("Atrium.app/link", "dangling"),
+            ("Demo.app/Contents/link", "MacOS/demo"),
+            ("Demo.app/Contents/link", "../Contents/Info.plist"),
+            ("Demo.app/link", "./Contents"),
+            ("Demo.app/link", "dangling"),
         ];
         for link in inside {
             check_links(tree_with_links(&[link]).path()).unwrap();
         }
         let outside = [
-            ("Atrium.app/link", "/etc"),
-            ("Atrium.app/link", "../../outside"),
+            ("Demo.app/link", "/etc"),
+            ("Demo.app/link", "../../outside"),
             ("link", ".."),
-            ("Atrium.app/Contents/link", "../../../x"),
+            ("Demo.app/Contents/link", "../../../x"),
         ];
         for link in outside {
             assert!(
@@ -333,21 +330,21 @@ mod tests {
 
     #[test]
     fn link_chains_are_followed() {
-        // Lexically `a/../../x` from `Atrium.app` stays inside; through `a -> .` it leaves.
-        let chain = tree_with_links(&[("Atrium.app/a", "."), ("Atrium.app/b", "a/../../x")]);
+        // Lexically `a/../../x` from `Demo.app` stays inside; through `a -> .` it leaves.
+        let chain = tree_with_links(&[("Demo.app/a", "."), ("Demo.app/b", "a/../../x")]);
         let error = check_links(chain.path()).unwrap_err();
-        assert!(error.contains("Atrium.app/b"), "{error}");
-        let via_link = tree_with_links(&[("Atrium.app/up", ".."), ("Atrium.app/c", "up/../y")]);
+        assert!(error.contains("Demo.app/b"), "{error}");
+        let via_link = tree_with_links(&[("Demo.app/up", ".."), ("Demo.app/c", "up/../y")]);
         assert!(check_links(via_link.path()).is_err());
-        let to_link = tree_with_links(&[("Atrium.app/d", "e"), ("Atrium.app/e", "/etc")]);
+        let to_link = tree_with_links(&[("Demo.app/d", "e"), ("Demo.app/e", "/etc")]);
         assert!(check_links(to_link.path()).is_err());
-        let fine = tree_with_links(&[("Atrium.app/a", "."), ("Atrium.app/b", "a/Contents")]);
+        let fine = tree_with_links(&[("Demo.app/a", "."), ("Demo.app/b", "a/Contents")]);
         check_links(fine.path()).unwrap();
     }
 
     #[test]
     fn link_loops_are_refused() {
-        let looping = tree_with_links(&[("Atrium.app/a", "b"), ("Atrium.app/b", "a")]);
+        let looping = tree_with_links(&[("Demo.app/a", "b"), ("Demo.app/b", "a")]);
         assert!(check_links(looping.path()).is_err());
     }
 
@@ -355,10 +352,10 @@ mod tests {
     #[cfg_attr(not(target_os = "macos"), ignore = "needs macOS ditto")]
     fn extraction_refuses_links_out_of_the_archive() {
         let dir = tempfile::tempdir().unwrap();
-        let app = dir.path().join("Atrium.app");
+        let app = dir.path().join("Demo.app");
         std::fs::create_dir_all(&app).unwrap();
         std::os::unix::fs::symlink("/etc", app.join("escape")).unwrap();
-        let zip = dir.path().join("atrium.zip");
+        let zip = dir.path().join("demo.zip");
         ditto_zip(&app, &zip);
         let error = extract(&zip, &dir.path().join("extracted")).unwrap_err();
         assert!(error.contains("symbolic link"), "{error}");

@@ -1,11 +1,8 @@
-//! Checks that an extracted app bundle is the Atrium release that was selected.
+//! Checks that an extracted app bundle is the release of the app that was selected.
 
 use std::path::{Path, PathBuf};
 
 use crate::version::Version;
-
-/// `identifier` in `app/src-tauri/tauri.conf.json`; a bundle with another id is refused.
-pub(crate) const BUNDLE_IDENTIFIER: &str = "org.fuchss.atrium";
 
 /// The `Info.plist` keys the check needs.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -34,11 +31,12 @@ impl BundleInfo {
         })
     }
 
-    /// The bundle is Atrium in exactly `expected` and names a plain executable file name.
-    pub(crate) fn check(&self, expected: Version) -> Result<(), String> {
-        if self.identifier.as_deref() != Some(BUNDLE_IDENTIFIER) {
+    /// The bundle has the bundle identifier `identifier`, exactly the version `expected` and
+    /// names a plain executable file name.
+    pub(crate) fn check(&self, identifier: &str, expected: Version) -> Result<(), String> {
+        if self.identifier.as_deref() != Some(identifier) {
             return Err(format!(
-                "the update has bundle identifier {:?}, expected {BUNDLE_IDENTIFIER}",
+                "the update has bundle identifier {:?}, expected {identifier}",
                 self.identifier
             ));
         }
@@ -73,10 +71,11 @@ pub(crate) fn find_bundle(extracted: &Path) -> Result<PathBuf, String> {
     }
 }
 
-/// Reads and checks the bundle, and that its executable is a regular file.
-pub(crate) fn verify(bundle: &Path, expected: Version) -> Result<(), String> {
+/// Reads and checks the bundle (see [`BundleInfo::check`]), and that its executable is a
+/// regular file.
+pub(crate) fn verify(bundle: &Path, identifier: &str, expected: Version) -> Result<(), String> {
     let info = BundleInfo::read(bundle)?;
-    info.check(expected)?;
+    info.check(identifier, expected)?;
     let executable = bundle
         .join("Contents/MacOS")
         .join(info.executable.unwrap_or_default());
@@ -93,16 +92,17 @@ pub(crate) fn verify(bundle: &Path, expected: Version) -> Result<(), String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::native::macos::tests::BUNDLE_IDENTIFIER;
 
-    /// Writes a minimal `Atrium.app` into `dir` and returns its path.
+    /// Writes a minimal `Demo.app` into `dir` and returns its path.
     pub(crate) fn fake_bundle(dir: &Path, identifier: &str, version: &str) -> PathBuf {
-        let bundle = dir.join("Atrium.app");
+        let bundle = dir.join("Demo.app");
         std::fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
-        std::fs::write(bundle.join("Contents/MacOS/atrium"), "binary").unwrap();
+        std::fs::write(bundle.join("Contents/MacOS/demo"), "binary").unwrap();
         let mut info = plist::Dictionary::new();
         info.insert("CFBundleIdentifier".into(), identifier.into());
         info.insert("CFBundleShortVersionString".into(), version.into());
-        info.insert("CFBundleExecutable".into(), "atrium".into());
+        info.insert("CFBundleExecutable".into(), "demo".into());
         plist::Value::Dictionary(info)
             .to_file_xml(bundle.join("Contents/Info.plist"))
             .unwrap();
@@ -122,24 +122,27 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn accepts_atrium_in_the_selected_version() {
-        info(BUNDLE_IDENTIFIER, "0.2.0", "atrium")
-            .check(v020())
+    fn accepts_the_app_in_the_selected_version() {
+        info(BUNDLE_IDENTIFIER, "0.2.0", "demo")
+            .check(BUNDLE_IDENTIFIER, v020())
             .unwrap();
     }
 
     #[test]
     fn refuses_other_apps_versions_and_executables() {
         let refused = [
-            info("org.example.other", "0.2.0", "atrium"),
-            info(BUNDLE_IDENTIFIER, "0.1.0", "atrium"),
-            info(BUNDLE_IDENTIFIER, "0.2.0-rc.1", "atrium"),
+            info("org.example.other", "0.2.0", "demo"),
+            info(BUNDLE_IDENTIFIER, "0.1.0", "demo"),
+            info(BUNDLE_IDENTIFIER, "0.2.0-rc.1", "demo"),
             info(BUNDLE_IDENTIFIER, "0.2.0", "../../bin/sh"),
             info(BUNDLE_IDENTIFIER, "0.2.0", ""),
             BundleInfo::default(),
         ];
         for bundle_info in refused {
-            assert!(bundle_info.check(v020()).is_err(), "{bundle_info:?}");
+            assert!(
+                bundle_info.check(BUNDLE_IDENTIFIER, v020()).is_err(),
+                "{bundle_info:?}"
+            );
         }
     }
 
@@ -148,9 +151,10 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let bundle = fake_bundle(dir.path(), BUNDLE_IDENTIFIER, "0.2.0");
         assert_eq!(find_bundle(dir.path()).unwrap(), bundle);
-        verify(&bundle, v020()).unwrap();
-        std::fs::remove_file(bundle.join("Contents/MacOS/atrium")).unwrap();
-        assert!(verify(&bundle, v020()).is_err());
+        verify(&bundle, BUNDLE_IDENTIFIER, v020()).unwrap();
+        assert!(verify(&bundle, "org.example.other", v020()).is_err());
+        std::fs::remove_file(bundle.join("Contents/MacOS/demo")).unwrap();
+        assert!(verify(&bundle, BUNDLE_IDENTIFIER, v020()).is_err());
     }
 
     #[test]

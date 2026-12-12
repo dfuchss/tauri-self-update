@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::identity::AppIdentity;
 use crate::staging::{copy_to_new_file, place_next_to_install};
 use crate::version::Version;
 
@@ -13,13 +14,17 @@ pub(crate) const NO_DOWNLOAD_REASON: &str = "the release has no download for thi
 /// Only a release build outside Cargo's target folder updates itself, in place, and only when
 /// `can_replace(executable)` says the user may rename and remove it.
 pub(crate) fn resolve_executable(
+    app: &AppIdentity,
     executable: &Path,
     can_replace: &dyn Fn(&Path) -> bool,
 ) -> Result<PathBuf, String> {
-    if fs_util::in_cargo_target(executable) {
+    if crate::fs::in_cargo_target(executable) {
         Err("it runs from the build folder".into())
     } else if !can_replace(executable) {
-        Err("the folder of Atrium is not writable for you".into())
+        Err(format!(
+            "the folder of {} is not writable for you",
+            app.name
+        ))
     } else {
         Ok(executable.to_path_buf())
     }
@@ -28,6 +33,7 @@ pub(crate) fn resolve_executable(
 /// Moves the verified download next to the install (`<install>.new-update`, executable on
 /// Unix), which it returns. Identity and version come from `SHA256SUMS` and the tag.
 pub(crate) fn prepare_update(
+    _app: &AppIdentity,
     downloaded: &Path,
     _version: Version,
     install: &Path,
@@ -63,7 +69,7 @@ pub(crate) fn processes_running_from(_install: &Path) -> Result<Vec<u32>, String
     Ok(Vec::new())
 }
 
-/// Nothing to do: the user opens Atrium again after the swap.
+/// Nothing to do: the user opens the app again after the swap.
 pub(crate) fn relaunch(_install: &Path) {}
 
 /// Fakes of the installation and the asset the platform tests share.
@@ -72,7 +78,7 @@ pub(crate) mod fakes {
     use super::*;
     use crate::swap::new_update_path;
 
-    /// The release asset of Atrium in `version`: a file holding the version.
+    /// The release asset in `version`: a file holding the version.
     pub(crate) fn fake_asset(_dir: &Path, version: &str) -> Vec<u8> {
         version.as_bytes().to_vec()
     }
@@ -81,8 +87,8 @@ pub(crate) mod fakes {
     pub(crate) fn fake_cargo_build(dir: &Path) -> PathBuf {
         let target = dir.join("target");
         std::fs::create_dir_all(target.join("release")).unwrap();
-        std::fs::write(target.join("CACHEDIR.TAG"), "Signature").unwrap();
-        target.join("release/atrium")
+        std::fs::write(target.join(crate::fs::CARGO_TARGET_MARKER), "Signature").unwrap();
+        target.join("release/demo")
     }
 
     /// Stages the single file of `version` next to `install`.

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
 
+use crate::identity::AppIdentity;
 use crate::native;
 use crate::release::{Release, SHA256SUMS, parse_sha256sums};
 use crate::source::{Download, ReleaseSource};
@@ -19,6 +20,7 @@ const BUFFER_BYTES: usize = 64 * 1024;
 
 /// What to stage and where.
 pub(crate) struct StageRequest<'a> {
+    pub(crate) app: &'a AppIdentity,
     pub(crate) release: &'a Release,
     pub(crate) asset_name: &'a str,
     pub(crate) install: &'a Path,
@@ -50,7 +52,8 @@ pub(crate) fn stage(
         return Err(format!("checksum mismatch for {}", request.asset_name));
     }
 
-    let staged = native::prepare_update(&downloaded, release.version, request.install)?;
+    let staged =
+        native::prepare_update(request.app, &downloaded, release.version, request.install)?;
     let _ = std::fs::remove_file(&downloaded);
     Ok(staged)
 }
@@ -170,7 +173,7 @@ pub(crate) fn place_next_to_install(
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn copy_to_new_file(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut source = File::open(from)?;
-    let mut copy = fs_util::open_with_mode(
+    let mut copy = crate::fs::open_with_mode(
         std::fs::OpenOptions::new().write(true).create_new(true),
         to,
         EXECUTABLE_MODE,
@@ -184,12 +187,12 @@ fn sync_folder_of(path: &Path) -> std::io::Result<()> {
     let folder = path
         .parent()
         .ok_or_else(|| std::io::Error::other("no folder"))?;
-    fs_util::sync_folder(folder)
+    crate::fs::sync_folder(folder)
 }
 
 /// Removes a file or folder tree; a missing path is fine.
 pub(crate) fn remove_if_present(path: &Path) -> Result<(), String> {
-    fs_util::remove_if_present(path)
+    crate::fs::remove_if_present(path)
         .map_err(|error| format!("cannot remove {}: {error}", path.display()))
 }
 

@@ -5,36 +5,46 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use protocol::{UpdateCommand, UpdateState, UpdateStatus};
+use self_update_protocol::{UpdateCommand, UpdateState, UpdateStatus};
 
+use crate::assets::{AssetNaming, Target};
+use crate::fs::{lock_ignoring_poison, now_ms};
 use crate::helper::HelperPlan;
+use crate::identity::AppIdentity;
 use crate::location::InstallLocation;
 use crate::native;
-use crate::release::{RELEASES_PAGE, Release};
+use crate::release::{GitHubRepo, Release};
 use crate::source::ReleaseSource;
 use crate::staging::{StageRequest, remove_if_present, stage};
 use crate::store::{SwapResult, UpdaterFiles, UpdaterSettings};
 use crate::swap::{new_update_path, old_update_path, partial_update_path};
 use crate::version::Version;
-use fs_util::{lock_ignoring_poison, now_ms};
 
 /// Time between automatic checks.
 const CHECK_INTERVAL_MS: u64 = 6 * 60 * 60 * 1000;
-/// The first check waits until startup work (loading all services) is done.
+/// The first check waits until the app's startup work is done.
 const STARTUP_DELAY: Duration = Duration::from_secs(30);
 /// How often the background thread looks whether a check is due.
 const TICK: Duration = Duration::from_mins(15);
 
+/// Receives the updater's log lines (each starts with `updater:`).
 pub type LogSink = Arc<dyn Fn(&str) + Send + Sync>;
+/// Receives every new [`UpdateStatus`], for example to send it to the UI.
 pub type StatusSink = Arc<dyn Fn(&UpdateStatus) + Send + Sync>;
 
 /// What the running app is.
+#[derive(Debug, Clone)]
 pub struct UpdaterConfig {
+    /// Who the app is.
+    pub app: AppIdentity,
+    /// Where its releases are published.
+    pub repo: GitHubRepo,
+    /// How its release assets are named.
+    pub assets: AssetNaming,
     /// `None` turns the updater off (a version that is no plain release version).
     pub current_version: Option<Version>,
+    /// The running installation, usually from [`crate::install_location`].
     pub location: InstallLocation,
-    /// The release asset for this machine's architecture.
-    pub asset_name: Option<&'static str>,
     /// `<app data>`: `updater.json` and `updates/` live there.
     pub data_dir: PathBuf,
 }
@@ -42,9 +52,11 @@ pub struct UpdaterConfig {
 /// What the app has to do after an [`UpdateCommand`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdaterAction {
+    /// Nothing.
     None,
     /// Quit gracefully; the helper starts when the app exits ([`Updater::launch_pending_helper`]).
     Quit,
+    /// Open this URL in the browser.
     OpenUrl(String),
 }
 
@@ -63,17 +75,19 @@ pub(crate) enum CheckDecision {
     },
 }
 
-/// Never a downgrade: only strictly newer releases are offered.
+/// Never a downgrade: only strictly newer releases are offered. `asset_name` is the release
+/// file for this machine.
 pub(crate) fn decide(
     current: Version,
     release: Option<&Release>,
-    config: &UpdaterConfig,
+    location: &InstallLocation,
+    asset_name: Option<&str>,
     staged: Option<Version>,
 ) -> CheckDecision {
     let Some(release) = release.filter(|release| release.version > current) else {
         return CheckDecision::UpToDate;
     };
-    let bundle = match &config.location {
+    let bundle = match location {
         InstallLocation::ManualOnly { reason } => {
             return CheckDecision::ManualOnly {
                 reason: reason.clone(),
@@ -81,10 +95,7 @@ pub(crate) fn decide(
         }
         InstallLocation::SelfUpdatable { bundle } => bundle,
     };
-    let Some(asset_name) = config
-        .asset_name
-        .filter(|name| release.assets.contains_key(*name))
-    else {
+    let Some(asset_name) = asset_name.filter(|name| release.assets.contains_key(*name)) else {
         return CheckDecision::ManualOnly {
             reason: native::NO_DOWNLOAD_REASON.into(),
         };
@@ -110,6 +121,8 @@ fn ready_or(staged: Option<Version>, fallback: UpdateState) -> UpdateState {
 
 struct Shared {
     config: UpdaterConfig,
+    /// The release asset for this machine, named once at the start.
+    asset_name: Option<String>,
     source: Box<dyn ReleaseSource>,
     files: UpdaterFiles,
     log: LogSink,
@@ -123,13 +136,16 @@ struct Shared {
     checking: Mutex<()>,
 }
 
-/// Cheap to clone; all clones drive the same updater.
+/// The updater of one app. Cheap to clone; all clones drive the same updater.
 #[derive(Clone)]
 pub struct Updater {
     shared: Arc<Shared>,
 }
 
 impl Updater {
+    /// An updater that fetches releases from `source`, logs to `log` and reports every new
+    /// status to `on_status`. It does nothing until [`Updater::start`] or a command.
+    #[must_use]
     pub fn new(
         config: UpdaterConfig,
         source: Box<dyn ReleaseSource>,
@@ -144,12 +160,15 @@ impl Updater {
             manual_reason: config
                 .location
                 .manual_reason()
-                .map(native::manual_only_text),
+                .map(|reason| native::manual_only_text(&config.app, reason)),
             relaunches: native::RELAUNCHES_AFTER_SWAP,
             last_failure: None,
         };
+        let asset_name = config.assets.asset_name(&config.app, &Target::current());
+        let page_url = config.repo.latest_release_page();
         let shared = Shared {
             config,
+            asset_name,
             source,
             files,
             log,
@@ -157,7 +176,7 @@ impl Updater {
             status: Mutex::new(status),
             settings: Mutex::new(settings),
             staged: Mutex::new(None),
-            page_url: Mutex::new(RELEASES_PAGE.to_string()),
+            page_url: Mutex::new(page_url),
             pending: Mutex::new(None),
             checking: Mutex::new(()),
         };
@@ -166,12 +185,18 @@ impl Updater {
         }
     }
 
+    /// The current status.
+    #[must_use]
     pub fn status(&self) -> UpdateStatus {
         lock_ignoring_poison(&self.shared.status).clone()
     }
 
     /// Cleans up after the previous run, then checks after a short delay and every few hours
-    /// while automatic checks are on.
+    /// while automatic checks are on, on a thread of its own.
+    ///
+    /// # Errors
+    ///
+    /// When the thread cannot be started.
     pub fn start(&self) -> std::io::Result<()> {
         let updater = self.clone();
         std::thread::Builder::new()
@@ -191,6 +216,9 @@ impl Updater {
             .map(|_| ())
     }
 
+    /// Carries out `command` (a check runs on a thread of its own) and says what the app has to
+    /// do next.
+    #[must_use = "the app has to carry out the action"]
     pub fn handle(&self, command: &UpdateCommand) -> UpdaterAction {
         match command {
             UpdateCommand::CheckNow => {
@@ -218,12 +246,13 @@ impl Updater {
 
     /// Starts the prepared helper; call when the app exits. Returns whether it started. A
     /// helper that cannot start is reported on the next start.
+    #[must_use = "the app may log whether the helper started"]
     pub fn launch_pending_helper(&self) -> bool {
         let Some(plan) = lock_ignoring_poison(&self.shared.pending).take() else {
             return false;
         };
         match native::helper_executable(&plan.install)
-            .and_then(|executable| plan.spawn(&executable))
+            .and_then(|executable| plan.spawn(&self.shared.config.app, &executable))
         {
             Ok(()) => {
                 self.log(&format!("update helper started for {}", plan.version));

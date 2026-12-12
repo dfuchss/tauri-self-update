@@ -1,16 +1,15 @@
 [package]
-name = "updater"
+name = "self-update"
+description = "Self-update for Rust and Tauri apps from GitHub Releases on macOS, Linux and Windows"
 edition.workspace = true
 rust-version.workspace = true
 version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description.workspace = true
 
 [dependencies]
-fs-util.workspace = true
-protocol.workspace = true
+self-update-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ureq = { version = "3.1", default-features = false, features = ["rustls"] }

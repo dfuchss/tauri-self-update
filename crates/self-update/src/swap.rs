@@ -1,7 +1,6 @@
 //! Replacing the installation with the staged update on one volume: a file in one atomic
 //! rename, a folder (or a running Windows executable) in two renames with a rollback when the
-//! second fails. Runs only after
-//! Atrium exited (see `helper`).
+//! second fails. Runs only after the app exited (see `helper`).
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -26,7 +25,7 @@ impl BundleFs for RealFs {
     }
 
     fn remove_all(&self, path: &Path) -> io::Result<()> {
-        fs_util::remove_if_present(path)
+        crate::fs::remove_if_present(path)
     }
 }
 
@@ -175,9 +174,9 @@ mod tests {
     const ONE_RENAME: bool = true;
     const TWO_RENAMES: bool = false;
 
-    /// `Atrium.app` with version file "old" and a staged update with "new".
+    /// `Demo.app` with version file "old" and a staged update with "new".
     fn install(dir: &Path) -> PathBuf {
-        let install = dir.join("Atrium.app");
+        let install = dir.join("Demo.app");
         std::fs::create_dir_all(&install).unwrap();
         std::fs::write(install.join("version"), "old").unwrap();
         let staged = new_update_path(&install);
@@ -192,14 +191,14 @@ mod tests {
 
     #[test]
     fn paths_are_siblings_of_the_install() {
-        let install = Path::new("/Applications/Atrium.app");
+        let install = Path::new("/Applications/Demo.app");
         assert_eq!(
             new_update_path(install),
-            Path::new("/Applications/Atrium.app.new-update")
+            Path::new("/Applications/Demo.app.new-update")
         );
         assert_eq!(
             old_update_path(install),
-            Path::new("/Applications/Atrium.app.old-update")
+            Path::new("/Applications/Demo.app.old-update")
         );
     }
 
@@ -261,9 +260,9 @@ mod tests {
         assert!(old_update_path(&install).exists());
     }
 
-    /// `Atrium.AppImage` with "old" and a staged update with "new".
+    /// `Demo.AppImage` with "old" and a staged update with "new".
     fn file_install(dir: &Path) -> PathBuf {
-        let install = dir.join("Atrium.AppImage");
+        let install = dir.join("Demo.AppImage");
         std::fs::write(&install, "old").unwrap();
         std::fs::write(new_update_path(&install), "new").unwrap();
         install

@@ -11,7 +11,7 @@ const UPDATES_DIR: &str = "updates";
 const RESULT_FILE: &str = "update-result.json";
 const HELPER_LOG_FILE: &str = "helper.log";
 /// The updater's files name versions and paths of this computer: readable by the user only
-/// (Unix; see `fs_util`).
+/// (Unix; see `fs`).
 pub(crate) const PRIVATE_FILE_MODE: u32 = 0o600;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,13 +106,13 @@ impl UpdaterFiles {
 
 /// Writes `contents` to `path` atomically with mode 0600.
 pub(crate) fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
-    fs_util::write_atomically(path, contents.as_bytes(), PRIVATE_FILE_MODE)
+    crate::fs::write_atomically(path, contents.as_bytes(), PRIVATE_FILE_MODE)
 }
 
 /// Opens `path` for writing (truncated, or appended to with `append`) with mode 0600, also
 /// when it existed with another mode.
 pub(crate) fn open_private(path: impl AsRef<Path>, append: bool) -> std::io::Result<File> {
-    fs_util::open_with_mode(
+    crate::fs::open_with_mode(
         OpenOptions::new()
             .write(true)
             .create(true)

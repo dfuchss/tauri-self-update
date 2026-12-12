@@ -5,7 +5,8 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::release::LATEST_RELEASE_API;
+use crate::identity::AppIdentity;
+use crate::release::GitHubRepo;
 
 const MAX_RELEASE_JSON_BYTES: u64 = 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -15,15 +16,25 @@ const READ_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// An open download; `length` is `None` when the server does not tell.
 pub struct Download {
+    /// The body.
     pub reader: Box<dyn Read + Send>,
+    /// The size of the body in bytes, if known.
     pub length: Option<u64>,
 }
 
 /// Blocking access to the releases; errors are messages for the log and the UI.
 pub trait ReleaseSource: Send + Sync {
-    /// The body of the latest-release API response.
-    fn latest_release(&self) -> Result<String, String>;
+    /// The body of the latest-release API response of `repo`.
+    ///
+    /// # Errors
+    ///
+    /// When the release cannot be fetched.
+    fn latest_release(&self, repo: &GitHubRepo) -> Result<String, String>;
     /// Opens `url`; reading more than `max_bytes` fails.
+    ///
+    /// # Errors
+    ///
+    /// When `url` cannot be opened.
     fn open(&self, url: &str, max_bytes: u64) -> Result<Download, String>;
 }
 
@@ -33,12 +44,14 @@ pub struct GitHubSource {
 }
 
 impl GitHubSource {
-    pub fn new(app_version: &str) -> GitHubSource {
+    /// A client that identifies itself as `<app name>/<app_version> (updater)`.
+    #[must_use]
+    pub fn new(app: &AppIdentity, app_version: &str) -> GitHubSource {
         let agent = ureq::Agent::config_builder()
             .timeout_connect(Some(CONNECT_TIMEOUT))
             .timeout_recv_response(Some(RESPONSE_TIMEOUT))
             .timeout_per_read(Some(READ_TIMEOUT))
-            .user_agent(format!("Atrium/{app_version} (updater)"))
+            .user_agent(format!("{}/{app_version} (updater)", app.name))
             .build()
             .into();
         GitHubSource { agent }
@@ -46,10 +59,10 @@ impl GitHubSource {
 }
 
 impl ReleaseSource for GitHubSource {
-    fn latest_release(&self) -> Result<String, String> {
+    fn latest_release(&self, repo: &GitHubRepo) -> Result<String, String> {
         let mut response = self
             .agent
-            .get(LATEST_RELEASE_API)
+            .get(repo.latest_release_api())
             .header("Accept", "application/vnd.github+json")
             .call()
             .map_err(|error| format!("GitHub: {error}"))?;
@@ -76,22 +89,24 @@ impl ReleaseSource for GitHubSource {
     }
 }
 
-/// A local folder standing in for the latest release, for testing updates by hand
-/// (`ATRIUM_DEV_RELEASE_DIR` in debug builds): `release.json` is the latest-release response,
-/// and every download URL is served from the file named like its last path segment
-/// (`SHA256SUMS`, the asset).
+/// A local folder standing in for the latest release of any repository, for testing updates by
+/// hand (an app may pick it in debug builds from an environment variable of its own):
+/// `release.json` is the latest-release response, and every download URL is served from the
+/// file named like its last path segment (`SHA256SUMS`, the asset).
 pub struct DirectorySource {
     dir: PathBuf,
 }
 
 impl DirectorySource {
+    /// Serves the release in `dir`.
+    #[must_use]
     pub fn new(dir: PathBuf) -> DirectorySource {
         DirectorySource { dir }
     }
 }
 
 impl ReleaseSource for DirectorySource {
-    fn latest_release(&self) -> Result<String, String> {
+    fn latest_release(&self, _repo: &GitHubRepo) -> Result<String, String> {
         let path = self.dir.join("release.json");
         std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))
     }
@@ -122,9 +137,10 @@ mod tests {
         std::fs::write(dir.path().join("release.json"), r#"{"tag_name":"v9.9.9"}"#).unwrap();
         std::fs::write(dir.path().join("SHA256SUMS"), "0123456789").unwrap();
         let source = DirectorySource::new(dir.path().to_path_buf());
-        assert!(source.latest_release().unwrap().contains("v9.9.9"));
+        let repo = GitHubRepo::new("example", "demo");
+        assert!(source.latest_release(&repo).unwrap().contains("v9.9.9"));
 
-        let url = "https://github.com/dfuchss/atrium/releases/download/v9.9.9/SHA256SUMS";
+        let url = "https://github.com/example/demo/releases/download/v9.9.9/SHA256SUMS";
         let mut download = source.open(url, 4).unwrap();
         assert_eq!(download.length, Some(10));
         let mut text = String::new();

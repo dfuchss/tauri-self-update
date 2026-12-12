@@ -1,8 +1,15 @@
-//! The swap helper. Atrium starts its own installed (already trusted) app again with
-//! [`APPLY_UPDATE_ARGUMENT`] right before it exits (the bundle's executable on macOS, the
-//! `AppImage` on Linux, the executable on Windows); that process waits until Atrium is gone, swaps the installation unless
-//! another process still runs from it, records the result and, where the platform does that,
-//! opens Atrium again. It never initialises Tauri.
+//! The swap helper. The app starts its own installed (already trusted) program again with
+//! `--<slug>-apply-update` ([`AppIdentity::apply_update_argument`]) right before it exits (the
+//! bundle's executable on macOS, the `AppImage` or the program file on Linux, the executable on
+//! Windows); that process waits until the app is gone, swaps the installation unless another
+//! process still runs from it, records the result and, where the platform does that, opens the
+//! app again. It never initialises Tauri.
+//!
+//! The helper knows the app only from [`run_if_requested`]'s [`AppIdentity`], which the app
+//! builds without any configuration file before anything else in `main`; everything else (the
+//! process to wait for, the installation, the updates folder, the version) travels in the
+//! arguments. The argument names the slug, so the helper of one app never reacts to another
+//! app's argument.
 
 use std::ffi::OsString;
 use std::io::Write as _;
@@ -10,29 +17,29 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::identity::AppIdentity;
 use crate::native::{SWAPS_IN_ONE_RENAME, process_alive, processes_running_from, relaunch};
 use crate::store::{SwapResult, UpdaterFiles, open_private};
 use crate::swap::{BundleFs, RealFs, SwapOutcome, swap};
 
-/// First argument that turns the app executable into the swap helper.
-pub const APPLY_UPDATE_ARGUMENT: &str = "--atrium-apply-update";
-/// How long the helper waits for Atrium to exit before it gives up without touching anything.
+/// How long the helper waits for the app to exit before it gives up without touching anything.
 const EXIT_TIMEOUT: Duration = Duration::from_secs(300);
 const EXIT_POLL: Duration = Duration::from_millis(200);
 
-/// Everything the helper needs, passed as arguments.
+/// Everything the helper needs, passed as arguments after the app's
+/// [`AppIdentity::apply_update_argument`], in this order.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HelperPlan {
-    pub app_pid: u32,
-    pub install: PathBuf,
-    pub updates_dir: PathBuf,
-    pub version: String,
+pub(crate) struct HelperPlan {
+    pub(crate) app_pid: u32,
+    pub(crate) install: PathBuf,
+    pub(crate) updates_dir: PathBuf,
+    pub(crate) version: String,
 }
 
 impl HelperPlan {
-    pub fn to_args(&self) -> Vec<OsString> {
+    pub(crate) fn to_args(&self, app: &AppIdentity) -> Vec<OsString> {
         vec![
-            APPLY_UPDATE_ARGUMENT.into(),
+            app.apply_update_argument().into(),
             self.app_pid.to_string().into(),
             self.install.clone().into(),
             self.updates_dir.clone().into(),
@@ -40,13 +47,14 @@ impl HelperPlan {
         ]
     }
 
-    /// `None` when the process is not the helper (the normal app start); the program name is
-    /// skipped.
-    pub fn from_args(
+    /// `None` when the process is not the helper of `app` (the normal app start); the program
+    /// name is skipped.
+    pub(crate) fn from_args(
+        app: &AppIdentity,
         args: impl IntoIterator<Item = OsString>,
     ) -> Option<Result<HelperPlan, String>> {
         let mut args = args.into_iter().skip(1);
-        if args.next()? != APPLY_UPDATE_ARGUMENT {
+        if args.next()? != *app.apply_update_argument() {
             return None;
         }
         let rest: Vec<OsString> = args.collect();
@@ -71,12 +79,12 @@ impl HelperPlan {
         }))
     }
 
-    /// Starts the helper detached from Atrium, so it outlives the app; output goes nowhere,
-    /// the helper writes its own log.
-    pub fn spawn(&self, executable: &Path) -> std::io::Result<()> {
+    /// Starts the helper of `app` detached from the app, so it outlives it; output goes
+    /// nowhere, the helper writes its own log.
+    pub(crate) fn spawn(&self, app: &AppIdentity, executable: &Path) -> std::io::Result<()> {
         detach(
             Command::new(executable)
-                .args(self.to_args())
+                .args(self.to_args(app))
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null()),
@@ -104,10 +112,19 @@ fn detach(command: &mut Command) -> &mut Command {
     command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
 }
 
-/// Runs the helper when the process was started as one; returns its exit code then. Call it
-/// first thing in `main`.
-pub fn run_if_requested() -> Option<i32> {
-    let plan = HelperPlan::from_args(std::env::args_os())?;
+/// Runs the helper of `app` when the process was started as one and returns its exit code
+/// then: 0 after a swap, 1 when the update was not installed, 2 for bad arguments. Call it first
+/// thing in `main`, before Tauri starts, and exit with the code:
+///
+/// ```no_run
+/// let app = self_update::AppIdentity::new("Demo", "demo").bundle_identifier("org.example.demo");
+/// if let Some(exit_code) = self_update::helper::run_if_requested(&app) {
+///     std::process::exit(exit_code);
+/// }
+/// ```
+#[must_use = "the process has to exit with the code after the helper ran"]
+pub fn run_if_requested(app: &AppIdentity) -> Option<i32> {
+    let plan = HelperPlan::from_args(app, std::env::args_os())?;
     Some(match plan {
         Ok(plan) => {
             let io = HelperIo {
@@ -117,7 +134,7 @@ pub fn run_if_requested() -> Option<i32> {
                 relaunch: &relaunch,
                 exit_timeout: EXIT_TIMEOUT,
             };
-            i32::from(!run(&plan, &io).success)
+            i32::from(!run(app, &plan, &io).success)
         }
         Err(_) => 2,
     })
@@ -133,19 +150,20 @@ pub(crate) struct HelperIo<'a> {
     pub(crate) exit_timeout: Duration,
 }
 
-/// Waits for Atrium to exit, swaps, writes the result file and opens Atrium again: the
-/// update, the restored previous version, or the untouched install when Atrium did not exit
+/// Waits for the app to exit, swaps, writes the result file and opens the app again: the
+/// update, the restored previous version, or the untouched install when the app did not exit
 /// or another process still runs from the bundle (the update stays staged for next time).
-pub(crate) fn run(plan: &HelperPlan, io: &HelperIo<'_>) -> SwapResult {
+pub(crate) fn run(app: &AppIdentity, plan: &HelperPlan, io: &HelperIo<'_>) -> SwapResult {
     let log = |message: &str| append_log(&plan.updates_dir, message);
+    let name = &app.name;
     log(&format!(
-        "waiting for Atrium (pid {}) to exit",
+        "waiting for {name} (pid {}) to exit",
         plan.app_pid
     ));
     let outcome = if wait_for_exit(plan.app_pid, io) {
-        swap_unless_in_use(&plan.install, io)
+        swap_unless_in_use(name, &plan.install, io)
     } else {
-        SwapOutcome::NotStarted("Atrium did not exit in time".into())
+        SwapOutcome::NotStarted(format!("{name} did not exit in time"))
     };
     let result = SwapResult {
         success: outcome == SwapOutcome::Installed,
@@ -156,8 +174,9 @@ pub(crate) fn run(plan: &HelperPlan, io: &HelperIo<'_>) -> SwapResult {
     if let Err(error) = UpdaterFiles::write_swap_result(&plan.updates_dir, &result) {
         log(&format!("cannot write the result: {error}"));
     }
-    // Even without a swap: a user who asked for a restart should not be left without Atrium
-    // (on macOS `open` only activates an instance that still runs; Linux and Windows do nothing here).
+    // Even without a swap: a user who asked for a restart should not be left without the app
+    // (on macOS `open` only activates an instance that still runs; Linux and Windows do nothing
+    // here).
     (io.relaunch)(&plan.install);
     result
 }
@@ -175,14 +194,14 @@ fn wait_for_exit(pid: u32, io: &HelperIo<'_>) -> bool {
 
 /// Swaps only when no other process (a second instance started from the same bundle) runs
 /// from the installation; the helper itself does, and is not counted.
-fn swap_unless_in_use(install: &Path, io: &HelperIo<'_>) -> SwapOutcome {
+fn swap_unless_in_use(name: &str, install: &Path, io: &HelperIo<'_>) -> SwapOutcome {
     match (io.running_from)(install) {
         Ok(pids) if pids.is_empty() => swap(install, io.fs, SWAPS_IN_ONE_RENAME),
         Ok(pids) => SwapOutcome::NotStarted(format!(
-            "Atrium still runs from the installation (pid {pids:?}); the update stays staged"
+            "{name} still runs from the installation (pid {pids:?}); the update stays staged"
         )),
         Err(error) => SwapOutcome::NotStarted(format!(
-            "cannot check for running copies of Atrium: {error}"
+            "cannot check for running copies of {name}: {error}"
         )),
     }
 }
@@ -202,13 +221,14 @@ mod tests {
     use std::cell::RefCell;
 
     use super::*;
+    use crate::identity::demo;
     use crate::native::tests::{fake_install, fake_staged, verify_staged};
     use crate::swap::new_update_path;
 
     fn plan(dir: &Path) -> HelperPlan {
         HelperPlan {
             app_pid: 4711,
-            install: dir.join("Atrium.app"),
+            install: dir.join("Demo.app"),
             updates_dir: dir.join("updates"),
             version: "0.2.0".into(),
         }
@@ -217,28 +237,29 @@ mod tests {
     #[test]
     fn arguments_round_trip() {
         let plan = plan(&std::env::temp_dir());
-        let mut args = vec![OsString::from(
-            "/Applications/Atrium.app/Contents/MacOS/atrium",
-        )];
-        args.extend(plan.to_args());
-        assert_eq!(HelperPlan::from_args(args), Some(Ok(plan)));
+        let mut args = vec![OsString::from("/Applications/Demo.app/Contents/MacOS/demo")];
+        args.extend(plan.to_args(&demo()));
+        assert_eq!(args[1], "--demo-apply-update");
+        assert_eq!(HelperPlan::from_args(&demo(), args), Some(Ok(plan)));
     }
 
     #[test]
     fn normal_starts_are_no_helper_and_bad_arguments_fail() {
-        assert_eq!(HelperPlan::from_args(["atrium".into()]), None);
-        assert_eq!(
-            HelperPlan::from_args(["atrium".into(), "--other".into()]),
-            None
-        );
+        let app = demo();
+        assert_eq!(HelperPlan::from_args(&app, ["demo".into()]), None);
+        for other in ["--other", "--other-apply-update", "--demo-apply-updates"] {
+            let args = ["demo".into(), other.into()];
+            assert_eq!(HelperPlan::from_args(&app, args), None, "{other}");
+        }
+        let flag = app.apply_update_argument();
         let bad = [
-            vec!["atrium", APPLY_UPDATE_ARGUMENT, "1"],
-            vec!["atrium", APPLY_UPDATE_ARGUMENT, "x", "/a", "/b", "1"],
-            vec!["atrium", APPLY_UPDATE_ARGUMENT, "1", "relative", "/b", "1"],
+            vec!["demo", &flag, "1"],
+            vec!["demo", &flag, "x", "/a", "/b", "1"],
+            vec!["demo", &flag, "1", "relative", "/b", "1"],
         ];
         for args in bad {
             let args = args.into_iter().map(OsString::from);
-            assert!(matches!(HelperPlan::from_args(args), Some(Err(_))));
+            assert!(matches!(HelperPlan::from_args(&app, args), Some(Err(_))));
         }
     }
 
@@ -278,7 +299,7 @@ mod tests {
             exit_timeout: Duration::from_secs(5),
             ..exited_app_io()
         };
-        let result = run(&plan, &io);
+        let result = run(&demo(), &plan, &io);
         assert!(result.success, "{result:?}");
         verify_staged(&plan.install, "0.2.0");
         assert!(!new_update_path(&plan.install).exists());
@@ -302,7 +323,7 @@ mod tests {
             relaunch: &|_| *relaunched.borrow_mut() = true,
             ..exited_app_io()
         };
-        let result = run(&plan, &io);
+        let result = run(&demo(), &plan, &io);
         assert!(!result.success);
         assert!(result.message.contains("did not exit"));
         verify_staged(&plan.install, "0.1.0");
@@ -323,7 +344,7 @@ mod tests {
             relaunch: &|_| *relaunched.borrow_mut() = true,
             ..exited_app_io()
         };
-        let result = run(&plan, &io);
+        let result = run(&demo(), &plan, &io);
         assert!(!result.success);
         assert!(result.message.contains("815"), "{}", result.message);
         assert_eq!(*asked.borrow(), vec![plan.install.clone()]);
@@ -334,7 +355,7 @@ mod tests {
             running_from: &|_| Err("no ps".into()),
             ..io
         };
-        assert!(!run(&plan, &failing).success);
+        assert!(!run(&demo(), &plan, &failing).success);
         verify_staged(&new_update_path(&plan.install), "0.2.0");
     }
 

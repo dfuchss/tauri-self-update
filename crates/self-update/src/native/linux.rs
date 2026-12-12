@@ -1,53 +1,63 @@
 //! Linux: the release is an `AppImage` or the plain binary, which replaces the running file of
 //! the same kind in place (in any folder the user may write to, the file name is kept); the user
-//! opens Atrium again after the swap.
+//! opens the app again after the swap.
+
+mod appimage;
 
 use std::path::{Path, PathBuf};
 
-use fs_util::appimage::{AppImageEnv, Packaging};
+use appimage::{AppImageEnv, RunningFile};
 
+use crate::assets::{Os, Packaging};
+use crate::identity::AppIdentity;
 use crate::location::{self, InstallLocation};
 use crate::native::single_file::resolve_executable;
 pub(crate) use crate::native::single_file::{
     NO_DOWNLOAD_REASON, helper_executable, prepare_update, processes_running_from, relaunch,
 };
 
-/// The user opens Atrium again after the swap.
+/// The operating system.
+pub(crate) const OS: Os = Os::Linux;
+/// The user opens the app again after the swap.
 pub(crate) const RELAUNCHES_AFTER_SWAP: bool = false;
 /// The `AppImage` or the binary is one file, which one rename replaces atomically.
 pub(crate) const SWAPS_IN_ONE_RENAME: bool = true;
 
-/// The release asset for a Linux machine of the given architecture
-/// (`std::env::consts::ARCH`) and the way the running Atrium is packaged.
-pub fn asset_name_for_arch(arch: &str) -> Option<&'static str> {
-    asset_name(&AppImageEnv::from_env().ok()?.packaging(), arch)
+/// Whether the running app is the `AppImage` or the program file; a program that cannot find
+/// itself counts as the program file (it cannot update itself anyway).
+pub(crate) fn current_packaging() -> Packaging {
+    AppImageEnv::from_env().map_or(Packaging::Executable, |env| packaging(&env.running_file()))
 }
 
-/// The release asset of the same kind as `packaging` for `arch`; the names are fixed by
-/// `.github/workflows/release.yml`. A release without the file for this machine is only
-/// announced.
-fn asset_name(packaging: &Packaging, arch: &str) -> Option<&'static str> {
-    let appimage = matches!(packaging, Packaging::AppImage(_));
-    match (arch, appimage) {
-        ("x86_64", true) => Some("atrium-linux-x86_64.AppImage"),
-        ("x86_64", false) => Some("atrium-linux-x86_64"),
-        ("aarch64", true) => Some("atrium-linux-aarch64.AppImage"),
-        ("aarch64", false) => Some("atrium-linux-aarch64"),
-        _ => None,
+fn packaging(running: &RunningFile) -> Packaging {
+    match running {
+        RunningFile::AppImage(_) => Packaging::AppImage,
+        RunningFile::Binary(_) => Packaging::Executable,
     }
 }
 
-/// Where the running executable is installed, and whether it may replace itself.
-pub fn install_location(debug_build: bool) -> InstallLocation {
-    location::locate(debug_build, AppImageEnv::from_env(), resolve)
+/// Where the running `app` is installed, and whether it may replace itself; a `debug_build`
+/// never does.
+#[must_use]
+pub fn install_location(app: &AppIdentity, debug_build: bool) -> InstallLocation {
+    location::locate(
+        app,
+        debug_build,
+        AppImageEnv::from_env(),
+        |env, can_replace| resolve(app, env, can_replace),
+    )
 }
 
 /// The `AppImage` or the release binary updates itself, in place, and only when
 /// `can_replace(file)` says the user may rename and remove it.
-fn resolve(env: &AppImageEnv, can_replace: &dyn Fn(&Path) -> bool) -> Result<PathBuf, String> {
-    match env.packaging() {
-        Packaging::AppImage(running) => resolve_appimage(&running.file, can_replace),
-        Packaging::Binary(executable) => resolve_executable(&executable, can_replace),
+fn resolve(
+    app: &AppIdentity,
+    env: &AppImageEnv,
+    can_replace: &dyn Fn(&Path) -> bool,
+) -> Result<PathBuf, String> {
+    match env.running_file() {
+        RunningFile::AppImage(file) => resolve_appimage(&file, can_replace),
+        RunningFile::Binary(executable) => resolve_executable(app, &executable, can_replace),
     }
 }
 
@@ -67,11 +77,12 @@ fn resolve_appimage(
     Ok(appimage.to_path_buf())
 }
 
-/// The sentence the About tab shows when updates have to be installed by hand.
-pub(crate) fn manual_only_text(reason: &str) -> String {
+/// The sentence to show when updates have to be installed by hand.
+pub(crate) fn manual_only_text(app: &AppIdentity, reason: &str) -> String {
     format!(
-        "Atrium installs updates itself only when it runs as the AppImage or the downloaded \
-         program, but {reason}."
+        "{} installs updates itself only when it runs as the AppImage or the downloaded \
+         program, but {reason}.",
+        app.name
     )
 }
 
@@ -94,6 +105,7 @@ pub(crate) mod tests {
     use std::os::unix::fs::PermissionsExt as _;
 
     use super::*;
+    use crate::identity::demo;
     use crate::native::single_file::fakes::fake_cargo_build;
     pub(crate) use crate::native::single_file::fakes::{fake_asset, fake_staged, verify_staged};
     use crate::staging::EXECUTABLE_MODE;
@@ -101,42 +113,30 @@ pub(crate) mod tests {
     use crate::version::Version;
 
     /// The release asset the flow tests use.
-    pub(crate) const ASSET: &str = "atrium-linux-x86_64.AppImage";
+    pub(crate) const ASSET: &str = "demo-linux-x86_64.AppImage";
 
-    /// An executable `Atrium.AppImage` in version 0.1.0 in `<dir>/Applications`; returns its
+    /// An executable `Demo.AppImage` in version 0.1.0 in `<dir>/Applications`; returns its
     /// path.
     pub(crate) fn fake_install(dir: &Path) -> PathBuf {
         let applications = dir.join("Applications");
         std::fs::create_dir_all(&applications).unwrap();
-        let install = applications.join("Atrium.AppImage");
+        let install = applications.join("Demo.AppImage");
         std::fs::write(&install, fake_asset(dir, "0.1.0")).unwrap();
         std::fs::set_permissions(&install, Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
         install
     }
 
     #[test]
-    fn picks_the_asset_of_the_architecture_and_the_packaging() {
-        let appimage = Packaging::AppImage(fs_util::appimage::RunningAppImage {
-            file: "/home/u/Atrium.AppImage".into(),
-            dir: "/tmp/.mount_atriumAbC".into(),
-        });
-        let binary = Packaging::Binary("/home/u/bin/atrium".into());
-        let cases = [
-            (&appimage, "x86_64", Some("atrium-linux-x86_64.AppImage")),
-            (&appimage, "aarch64", Some("atrium-linux-aarch64.AppImage")),
-            (&binary, "x86_64", Some("atrium-linux-x86_64")),
-            (&binary, "aarch64", Some("atrium-linux-aarch64")),
-            (&appimage, "riscv64", None),
-            (&binary, "riscv64", None),
-        ];
-        for (packaging, arch, expected) in cases {
-            assert_eq!(asset_name(packaging, arch), expected, "{arch}");
-        }
+    fn the_running_file_decides_the_packaging() {
+        let appimage = RunningFile::AppImage("/home/u/Demo.AppImage".into());
+        assert_eq!(packaging(&appimage), Packaging::AppImage);
+        let binary = RunningFile::Binary("/home/u/bin/demo".into());
+        assert_eq!(packaging(&binary), Packaging::Executable);
     }
 
     fn env(appimage: Option<&Path>, appdir: Option<&str>) -> AppImageEnv {
         AppImageEnv {
-            executable: "/tmp/.mount_atriumAbC/usr/bin/atrium".into(),
+            executable: "/tmp/.mount_demoAbC/usr/bin/demo".into(),
             appimage: appimage.map(Path::to_path_buf),
             appdir: appdir.map(PathBuf::from),
         }
@@ -155,22 +155,22 @@ pub(crate) mod tests {
     fn an_appimage_in_a_writable_folder_updates_itself() {
         let dir = tempfile::tempdir().unwrap();
         let install = fake_install(dir.path());
-        let env = env(Some(&install), Some("/tmp/.mount_atriumAbC"));
-        assert_eq!(resolve(&env, &|_| true), Ok(install));
+        let env = env(Some(&install), Some("/tmp/.mount_demoAbC"));
+        assert_eq!(resolve(&demo(), &env, &|_| true), Ok(install));
     }
 
     #[test]
     fn a_release_binary_in_a_writable_folder_updates_itself() {
         let dir = tempfile::tempdir().unwrap();
-        let install = fake_install(dir.path()).with_file_name("atrium");
+        let install = fake_install(dir.path()).with_file_name("demo");
         assert_eq!(
-            resolve(&binary_env(&install), &|_| true),
+            resolve(&demo(), &binary_env(&install), &|_| true),
             Ok(install.clone())
         );
         let outside_the_mount = env(Some(&install), Some("/tmp/.mount_other"));
         assert_eq!(
-            resolve(&outside_the_mount, &|_| true),
-            Ok("/tmp/.mount_atriumAbC/usr/bin/atrium".into())
+            resolve(&demo(), &outside_the_mount, &|_| true),
+            Ok("/tmp/.mount_demoAbC/usr/bin/demo".into())
         );
     }
 
@@ -178,14 +178,14 @@ pub(crate) mod tests {
     fn everything_else_only_notifies() {
         let dir = tempfile::tempdir().unwrap();
         let install = fake_install(dir.path());
-        let mount = Some("/tmp/.mount_atriumAbC");
+        let mount = Some("/tmp/.mount_demoAbC");
         let missing = dir.path().join("Applications/Gone.AppImage");
-        let relative = Path::new("Atrium.AppImage");
+        let relative = Path::new("Demo.AppImage");
         let built = binary_env(&fake_cargo_build(dir.path()));
-        let binary = binary_env(&install.with_file_name("atrium"));
+        let binary = binary_env(&install.with_file_name("demo"));
         let cases = [
             (built, true, "build folder"),
-            (binary, false, "folder of Atrium is not writable"),
+            (binary, false, "folder of Demo is not writable"),
             (env(Some(&missing), mount), true, "cannot be found"),
             (env(Some(relative), mount), true, "cannot be found"),
             (
@@ -195,7 +195,7 @@ pub(crate) mod tests {
             ),
         ];
         for (env, replaceable, expected) in cases {
-            let reason = resolve(&env, &|_| replaceable).unwrap_err();
+            let reason = resolve(&demo(), &env, &|_| replaceable).unwrap_err();
             assert!(reason.contains(expected), "{:?}: {reason}", env.executable);
         }
     }
@@ -211,7 +211,7 @@ pub(crate) mod tests {
         std::fs::write(partial_update_path(&install), "broken copy").unwrap();
         let version = Version::parse("0.2.0").unwrap();
 
-        let staged = prepare_update(&downloaded, version, &install).unwrap();
+        let staged = prepare_update(&demo(), &downloaded, version, &install).unwrap();
         assert_eq!(staged, new_update_path(&install));
         verify_staged(&staged, "0.2.0");
         assert!(!partial_update_path(&install).exists());
@@ -220,8 +220,14 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_manual_text_names_the_app() {
+        let text = manual_only_text(&demo(), "this is a development build");
+        assert!(text.starts_with("Demo installs updates itself"), "{text}");
+    }
+
+    #[test]
     fn reads_the_state_after_the_command_name() {
-        assert_eq!(process_state("42 (atrium) S 1 42"), Some('S'));
+        assert_eq!(process_state("42 (demo) S 1 42"), Some('S'));
         assert_eq!(process_state("42 (a) b (c)) Z 1 42"), Some('Z'));
         assert_eq!(process_state("garbage"), None);
     }

@@ -1,7 +1,7 @@
 //! Removes the quarantine attribute from a verified update bundle.
 //!
-//! Atrium sets `LSFileQuarantineEnabled`, so everything it downloads or extracts (also through
-//! `ditto`) carries `com.apple.quarantine`. An unsigned, quarantined bundle is blocked by
+//! An app that sets `LSFileQuarantineEnabled` marks everything it downloads or extracts (also
+//! through `ditto`) with `com.apple.quarantine`. An unsigned, quarantined bundle is blocked by
 //! Gatekeeper or translocated when the helper opens it, so the update would never start.
 
 use std::path::Path;
@@ -49,7 +49,7 @@ fn clear_attribute(path: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    const VALUE: &[u8] = b"0083;00000000;Atrium;";
+    const VALUE: &[u8] = b"0083;00000000;Demo;";
 
     #[test]
     #[cfg_attr(not(target_os = "macos"), ignore = "needs macOS quarantine xattr")]
@@ -58,17 +58,13 @@ mod tests {
         let outside = dir.path().join("outside");
         std::fs::write(&outside, "keep").unwrap();
         xattr::set(&outside, QUARANTINE_ATTRIBUTE, VALUE).unwrap();
-        let bundle = dir.path().join("Atrium.app");
+        let bundle = dir.path().join("Demo.app");
         let macos = bundle.join("Contents/MacOS");
         std::fs::create_dir_all(&macos).unwrap();
-        std::fs::write(macos.join("atrium"), "binary").unwrap();
+        std::fs::write(macos.join("demo"), "binary").unwrap();
         std::os::unix::fs::symlink(&outside, bundle.join("Contents/link")).unwrap();
         std::os::unix::fs::symlink("missing", bundle.join("dangling")).unwrap();
-        let marked = [
-            bundle.clone(),
-            bundle.join("Contents"),
-            macos.join("atrium"),
-        ];
+        let marked = [bundle.clone(), bundle.join("Contents"), macos.join("demo")];
         for path in &marked {
             xattr::set(path, QUARANTINE_ATTRIBUTE, VALUE).unwrap();
         }

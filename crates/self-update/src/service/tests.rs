@@ -7,10 +7,11 @@ use std::path::Path;
 use sha2::{Digest as _, Sha256};
 
 use super::*;
+use crate::identity::demo;
 use crate::native::tests::{ASSET, fake_asset, fake_install, verify_staged};
 use crate::source::Download;
 
-const DOWNLOADS: &str = "https://github.com/dfuchss/atrium/releases/download/v0.2.0/";
+const DOWNLOADS: &str = "https://github.com/example/demo/releases/download/v0.2.0/";
 
 struct FakeSource {
     release: String,
@@ -18,7 +19,7 @@ struct FakeSource {
 }
 
 impl ReleaseSource for FakeSource {
-    fn latest_release(&self) -> Result<String, String> {
+    fn latest_release(&self, _repo: &GitHubRepo) -> Result<String, String> {
         Ok(self.release.clone())
     }
 
@@ -58,9 +59,11 @@ impl Fixture {
 
     fn updater(&self, source: FakeSource, location: InstallLocation, current: &str) -> Updater {
         let config = UpdaterConfig {
+            app: demo(),
+            repo: GitHubRepo::new("example", "demo"),
+            assets: AssetNaming::custom(|_| Some(ASSET.into())),
             current_version: Version::parse(current),
             location,
-            asset_name: Some(ASSET),
             data_dir: self.data_dir(),
         };
         Updater::new(config, Box::new(source), Arc::new(|_| {}), Arc::new(|_| {}))
@@ -79,7 +82,7 @@ fn release_json(tag: &str, assets: &[&str]) -> String {
         .map(|name| format!(r#"{{"name":"{name}","browser_download_url":"{DOWNLOADS}{name}"}}"#))
         .collect();
     format!(
-        r#"{{"tag_name":"{tag}","html_url":"https://github.com/dfuchss/atrium/releases/tag/{tag}","assets":[{}]}}"#,
+        r#"{{"tag_name":"{tag}","html_url":"https://github.com/example/demo/releases/tag/{tag}","assets":[{}]}}"#,
         assets.join(",")
     )
 }
@@ -146,7 +149,7 @@ fn stages_a_verified_release_next_to_the_install() {
     assert_eq!(plan.app_pid, std::process::id());
     assert_eq!(
         updater.handle(&UpdateCommand::OpenReleasePage),
-        UpdaterAction::OpenUrl("https://github.com/dfuchss/atrium/releases/tag/v0.2.0".into())
+        UpdaterAction::OpenUrl("https://github.com/example/demo/releases/tag/v0.2.0".into())
     );
 }
 
@@ -161,7 +164,7 @@ fn refuses_a_release_without_checksums() {
     );
     updater.check();
     assert!(failure(&updater).contains("SHA256SUMS"));
-    let other_entry = format!("{}  atrium-other-machine.zip\n", sha256_hex(&asset));
+    let other_entry = format!("{}  demo-other-machine.zip\n", sha256_hex(&asset));
     let updater = fixture.updater(
         source(asset, Some(other_entry)),
         fixture.self_updatable(),
@@ -241,7 +244,10 @@ fn manual_installs_only_announce() {
     assert!(status.has_update());
     assert_eq!(
         status.manual_reason,
-        Some(native::manual_only_text("this is a development build"))
+        Some(native::manual_only_text(
+            &demo(),
+            "this is a development build"
+        ))
     );
     assert_eq!(
         updater.handle(&UpdateCommand::ApplyUpdate),
@@ -253,17 +259,13 @@ fn manual_installs_only_announce() {
 #[test]
 fn a_release_without_this_machines_asset_is_manual() {
     let fixture = Fixture::new();
-    let config = UpdaterConfig {
-        current_version: Version::parse("0.1.0"),
-        location: fixture.self_updatable(),
-        asset_name: Some("atrium-other-machine.zip"),
-        data_dir: fixture.data_dir(),
-    };
-    let release = Release::parse(&release_json("v0.2.0", &[ASSET])).unwrap();
+    let repo = GitHubRepo::new("example", "demo");
+    let release = Release::parse(&release_json("v0.2.0", &[ASSET]), &repo).unwrap();
     let decision = decide(
         Version::parse("0.1.0").unwrap(),
         release.as_ref(),
-        &config,
+        &fixture.self_updatable(),
+        Some("demo-other-machine.zip"),
         None,
     );
     assert!(
@@ -340,11 +342,17 @@ fn automatic_checks_follow_the_setting() {
     let fixture = Fixture::new();
     let updater = fixture.updater(valid_source(&fixture), fixture.self_updatable(), "0.1.0");
     assert!(updater.status().auto_check);
-    updater.handle(&UpdateCommand::SetAutoCheck { enabled: false });
+    assert_eq!(
+        updater.handle(&UpdateCommand::SetAutoCheck { enabled: false }),
+        UpdaterAction::None
+    );
     assert!(!updater.status().auto_check);
     updater.check_if_due(CHECK_INTERVAL_MS * 2);
     assert_eq!(updater.status().state, UpdateState::Idle);
-    updater.handle(&UpdateCommand::SetAutoCheck { enabled: true });
+    assert_eq!(
+        updater.handle(&UpdateCommand::SetAutoCheck { enabled: true }),
+        UpdaterAction::None
+    );
     updater.check_if_due(CHECK_INTERVAL_MS * 2);
     assert_eq!(updater.status().state, ready("0.2.0"));
     let last_check = UpdaterFiles::new(fixture.data_dir())

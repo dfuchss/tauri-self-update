@@ -6,13 +6,17 @@ use std::fmt;
 /// releases are never offered as updates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Version {
+    /// The major version.
     pub major: u64,
+    /// The minor version.
     pub minor: u64,
+    /// The patch version.
     pub patch: u64,
 }
 
 impl Version {
     /// Parses a version (`0.2.0`) or a release tag (`v0.2.0`).
+    #[must_use]
     pub fn parse(text: &str) -> Option<Version> {
         let text = text.trim();
         let text = text.strip_prefix('v').unwrap_or(text);
@@ -26,6 +30,7 @@ impl Version {
     }
 
     /// The release tag of this version, `v<major>.<minor>.<patch>`.
+    #[must_use]
     pub fn tag(self) -> String {
         format!("v{self}")
     }

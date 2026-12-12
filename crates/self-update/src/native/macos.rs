@@ -1,4 +1,4 @@
-//! macOS: the release is a zip of `Atrium.app`, only bundles in an Applications folder update
+//! macOS: the release is a zip of the app bundle, only bundles in an Applications folder update
 //! themselves, and the helper opens the swapped bundle again.
 
 mod archive;
@@ -8,58 +8,75 @@ mod quarantine;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::assets::{Os, Packaging};
+use crate::identity::AppIdentity;
 use crate::location::{self, InstallLocation};
 use crate::staging::place_next_to_install;
 use crate::version::Version;
 
+/// The operating system.
+pub(crate) const OS: Os = Os::MacOs;
 /// The helper opens the swapped bundle again.
 pub(crate) const RELAUNCHES_AFTER_SWAP: bool = true;
 /// The bundle is a folder, which a rename cannot replace: it is moved aside first.
 pub(crate) const SWAPS_IN_ONE_RENAME: bool = false;
 
-/// The release asset for a Mac of the given architecture (`std::env::consts::ARCH`); the
-/// names are fixed by `.github/workflows/release.yml`.
-pub fn asset_name_for_arch(arch: &str) -> Option<&'static str> {
-    match arch {
-        "aarch64" => Some("atrium-macos-arm64.zip"),
-        "x86_64" => Some("atrium-macos-x86_64.zip"),
-        _ => None,
-    }
+/// The app is always a bundle.
+pub(crate) fn current_packaging() -> Packaging {
+    Packaging::AppBundle
 }
 
-/// Where the running executable is installed, and whether it may replace itself.
-pub fn install_location(debug_build: bool) -> InstallLocation {
+/// Where the running `app` is installed, and whether it may replace itself; a `debug_build`
+/// never does.
+#[must_use]
+pub fn install_location(app: &AppIdentity, debug_build: bool) -> InstallLocation {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     location::locate(
+        app,
         debug_build,
         std::env::current_exe(),
-        |executable, can_replace| resolve(executable, home.as_deref(), can_replace),
+        |executable, can_replace| resolve(app, executable, home.as_deref(), can_replace),
     )
 }
 
 /// Decides for the running `executable` (`<bundle>/Contents/MacOS/<name>`). Only bundles
 /// directly in `/Applications` or `~/Applications` update themselves, and only when
-/// `can_replace(bundle)` says the user may rename and remove it.
+/// `can_replace(bundle)` says the user may rename and remove it and the app names the bundle
+/// identifier an update must have.
 fn resolve(
+    app: &AppIdentity,
     executable: &Path,
     home: Option<&Path>,
     can_replace: &dyn Fn(&Path) -> bool,
 ) -> Result<PathBuf, String> {
+    let name = &app.name;
+    if app.bundle_identifier.is_none() {
+        return Err(format!(
+            "{name} names no bundle identifier to check updates with"
+        ));
+    }
     let Some(bundle) = bundle_of(executable) else {
-        return Err("Atrium is not running from an app bundle".into());
+        return Err(format!("{name} is not running from an app bundle"));
     };
     if bundle.to_string_lossy().contains("/AppTranslocation/") {
-        return Err("macOS runs Atrium from a temporary location; move it to Applications".into());
+        return Err(format!(
+            "macOS runs {name} from a temporary location; move it to Applications"
+        ));
     }
     let in_applications = bundle.parent().is_some_and(|parent| {
         parent == Path::new("/Applications")
             || home.is_some_and(|home| parent == home.join("Applications"))
     });
     if !in_applications {
-        return Err("Atrium is not installed in the Applications folder".into());
+        return Err(format!(
+            "{name} is not installed in the Applications folder"
+        ));
     }
     if !can_replace(&bundle) {
-        return Err("the Applications folder or Atrium.app is not writable for you".into());
+        let bundle_name = bundle.file_name().unwrap_or_default().to_string_lossy();
+        return Err(format!(
+            "the Applications folder or {bundle_name} is not writable for you"
+        ));
     }
     Ok(bundle)
 }
@@ -78,22 +95,30 @@ fn bundle_of(executable: &Path) -> Option<PathBuf> {
 /// Why a release without the file for this machine is only announced.
 pub(crate) const NO_DOWNLOAD_REASON: &str = "the release has no download for this Mac";
 
-/// The sentence the About tab shows when updates have to be installed by hand.
-pub(crate) fn manual_only_text(reason: &str) -> String {
-    format!("Atrium installs updates itself only from the Applications folder, but {reason}.")
+/// The sentence to show when updates have to be installed by hand.
+pub(crate) fn manual_only_text(app: &AppIdentity, reason: &str) -> String {
+    format!(
+        "{} installs updates itself only from the Applications folder, but {reason}.",
+        app.name
+    )
 }
 
-/// Extracts the verified zip `downloaded` next to it, checks the bundle and moves it next to
-/// the install (`<install>.new-update`), which it returns.
+/// Extracts the verified zip `downloaded` next to it, checks that the bundle is `app` in
+/// `version` and moves it next to the install (`<install>.new-update`), which it returns.
 pub(crate) fn prepare_update(
+    app: &AppIdentity,
     downloaded: &Path,
     version: Version,
     install: &Path,
 ) -> Result<PathBuf, String> {
+    let identifier = app
+        .bundle_identifier
+        .as_deref()
+        .ok_or_else(|| format!("{} names no bundle identifier", app.name))?;
     let extracted = downloaded.with_file_name("extracted");
     archive::extract(downloaded, &extracted)?;
     let bundle = bundle::find_bundle(&extracted)?;
-    bundle::verify(&bundle, version)?;
+    bundle::verify(&bundle, identifier, version)?;
     quarantine::remove_quarantine(&bundle)?;
     let staged = place_next_to_install(&bundle, install, copy_bundle)?;
     let _ = std::fs::remove_dir_all(&extracted);
@@ -172,26 +197,28 @@ pub(crate) fn relaunch(install: &Path) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    pub(crate) use crate::native::macos::bundle::BUNDLE_IDENTIFIER;
+    use crate::identity::demo;
     use crate::native::macos::bundle::tests::fake_bundle;
     use crate::swap::new_update_path;
 
     /// The release asset the flow tests use.
-    pub(crate) const ASSET: &str = "atrium-macos-arm64.zip";
+    pub(crate) const ASSET: &str = "demo-macos-arm64.zip";
+    /// The bundle identifier of [`demo`].
+    pub(crate) const BUNDLE_IDENTIFIER: &str = "org.example.demo";
 
-    /// An `Atrium.app` in version 0.1.0 in `<dir>/Applications`; returns its path.
+    /// A `Demo.app` in version 0.1.0 in `<dir>/Applications`; returns its path.
     pub(crate) fn fake_install(dir: &Path) -> PathBuf {
         let applications = dir.join("Applications");
         std::fs::create_dir_all(&applications).unwrap();
         fake_bundle(&applications, BUNDLE_IDENTIFIER, "0.1.0")
     }
 
-    /// The release asset of Atrium in `version`, built in a folder below `dir`.
+    /// The release asset of the app in `version`, built in a folder below `dir`.
     pub(crate) fn fake_asset(dir: &Path, version: &str) -> Vec<u8> {
         fake_zip(dir, BUNDLE_IDENTIFIER, version)
     }
 
-    /// The zip of an `Atrium.app` with the given identifier and version.
+    /// The zip of a `Demo.app` with the given identifier and version.
     pub(crate) fn fake_zip(dir: &Path, identifier: &str, version: &str) -> Vec<u8> {
         let build = dir.join(format!("build-{version}"));
         let bundle = fake_bundle(&build, identifier, version);
@@ -206,49 +233,45 @@ pub(crate) mod tests {
         std::fs::read(zip).unwrap()
     }
 
-    /// Stages an `Atrium.app` in `version`, built in a folder below `dir`, next to `install`.
+    /// Stages a `Demo.app` in `version`, built in a folder below `dir`, next to `install`.
     pub(crate) fn fake_staged(dir: &Path, install: &Path, version: &str) {
         let build = dir.join(format!("staged-{version}"));
         let bundle = fake_bundle(&build, BUNDLE_IDENTIFIER, version);
         std::fs::rename(bundle, new_update_path(install)).unwrap();
     }
 
-    /// Fails unless `path` is a complete Atrium in `version`.
+    /// Fails unless `path` is a complete app in `version`.
     pub(crate) fn verify_staged(path: &Path, version: &str) {
-        bundle::verify(path, Version::parse(version).unwrap()).unwrap();
+        bundle::verify(path, BUNDLE_IDENTIFIER, Version::parse(version).unwrap()).unwrap();
     }
 
-    #[test]
-    fn picks_the_asset_of_the_architecture() {
-        assert_eq!(
-            asset_name_for_arch("aarch64"),
-            Some("atrium-macos-arm64.zip")
-        );
-        assert_eq!(
-            asset_name_for_arch("x86_64"),
-            Some("atrium-macos-x86_64.zip")
-        );
-        assert_eq!(asset_name_for_arch("riscv64"), None);
-    }
-
-    fn resolve_for(executable: &str, replaceable: bool) -> Result<PathBuf, String> {
+    fn resolve_as(
+        app: &AppIdentity,
+        executable: &str,
+        replaceable: bool,
+    ) -> Result<PathBuf, String> {
         resolve(
+            app,
             Path::new(executable),
             Some(Path::new("/Users/test")),
             &|_| replaceable,
         )
     }
 
+    fn resolve_for(executable: &str, replaceable: bool) -> Result<PathBuf, String> {
+        resolve_as(&demo(), executable, replaceable)
+    }
+
     #[test]
     fn bundles_in_applications_update_themselves() {
         for (executable, bundle) in [
             (
-                "/Applications/Atrium.app/Contents/MacOS/atrium",
-                "/Applications/Atrium.app",
+                "/Applications/Demo.app/Contents/MacOS/demo",
+                "/Applications/Demo.app",
             ),
             (
-                "/Users/test/Applications/Atrium.app/Contents/MacOS/Atrium",
-                "/Users/test/Applications/Atrium.app",
+                "/Users/test/Applications/Demo.app/Contents/MacOS/Demo",
+                "/Users/test/Applications/Demo.app",
             ),
         ] {
             assert_eq!(resolve_for(executable, true), Ok(bundle.into()));
@@ -259,34 +282,34 @@ pub(crate) mod tests {
     fn everything_else_only_notifies() {
         let cases = [
             (
-                "/Users/test/src/atrium/target/release/atrium",
+                "/Users/test/src/demo/target/release/demo",
                 true,
-                "app bundle",
+                "Demo is not running from an app bundle",
             ),
             (
-                "/private/var/folders/x/AppTranslocation/1/d/Atrium.app/Contents/MacOS/atrium",
+                "/private/var/folders/x/AppTranslocation/1/d/Demo.app/Contents/MacOS/demo",
                 true,
                 "temporary",
             ),
             (
-                "/Users/test/Downloads/Atrium.app/Contents/MacOS/atrium",
+                "/Users/test/Downloads/Demo.app/Contents/MacOS/demo",
                 true,
                 "Applications",
             ),
             (
-                "/Volumes/Atrium/Atrium.app/Contents/MacOS/atrium",
+                "/Volumes/Demo/Demo.app/Contents/MacOS/demo",
                 true,
                 "Applications",
             ),
             (
-                "/Applications/Tools/Atrium.app/Contents/MacOS/atrium",
+                "/Applications/Tools/Demo.app/Contents/MacOS/demo",
                 true,
                 "Applications",
             ),
             (
-                "/Applications/Atrium.app/Contents/MacOS/atrium",
+                "/Applications/Demo.app/Contents/MacOS/demo",
                 false,
-                "writable",
+                "Demo.app is not writable",
             ),
         ];
         for (executable, replaceable, expected) in cases {
@@ -296,18 +319,41 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_app_without_a_bundle_identifier_only_notifies() {
+        let app = AppIdentity::new("Demo", "demo");
+        let reason =
+            resolve_as(&app, "/Applications/Demo.app/Contents/MacOS/demo", true).unwrap_err();
+        assert!(reason.contains("bundle identifier"), "{reason}");
+        let dir = tempfile::tempdir().unwrap();
+        let error = prepare_update(
+            &app,
+            &dir.path().join("demo.zip"),
+            Version::parse("0.2.0").unwrap(),
+            &fake_install(dir.path()),
+        )
+        .unwrap_err();
+        assert!(error.contains("bundle identifier"), "{error}");
+    }
+
+    #[test]
+    fn the_manual_text_names_the_app() {
+        let text = manual_only_text(&demo(), "this is a development build");
+        assert!(text.starts_with("Demo installs updates itself"), "{text}");
+    }
+
+    #[test]
     fn finds_other_processes_running_from_the_bundle() {
         let ps_output = "\
     1 /sbin/launchd
-  815 /Applications/Atrium.app/Contents/MacOS/atrium
-  900 /Applications/Atrium.app/Contents/MacOS/atrium
-  901 /Applications/Atrium.app.new-update/Contents/MacOS/atrium
-  902 /Applications/Atrium Beta.app/Contents/MacOS/atrium
+  815 /Applications/Demo.app/Contents/MacOS/demo
+  900 /Applications/Demo.app/Contents/MacOS/demo
+  901 /Applications/Demo.app.new-update/Contents/MacOS/demo
+  902 /Applications/Demo Beta.app/Contents/MacOS/demo
 garbage
 ";
-        let macos_dir = Path::new("/Applications/Atrium.app/Contents/MacOS");
+        let macos_dir = Path::new("/Applications/Demo.app/Contents/MacOS");
         assert_eq!(pids_running_from(ps_output, macos_dir, 900), vec![815]);
-        let beta = Path::new("/Applications/Atrium Beta.app/Contents/MacOS");
+        let beta = Path::new("/Applications/Demo Beta.app/Contents/MacOS");
         assert_eq!(pids_running_from(ps_output, beta, 900), vec![902]);
     }
 
