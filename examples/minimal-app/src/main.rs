@@ -1,7 +1,8 @@
 //! The smallest Tauri v2 app that updates itself from its GitHub Releases.
 //!
-//! Set `DEMO_DEV_RELEASE_DIR` (debug builds) to a folder with a `release.json` and the assets
-//! to try an update without GitHub.
+//! Set `DEMO_DEV_RELEASE_DIR` to a folder with a `release.json` and the assets to try an update
+//! without GitHub. The plugin honours it only in debug builds, or in a release build with its
+//! feature `dev-release-dir`; otherwise it logs a warning and uses GitHub.
 
 use std::env;
 use std::path::PathBuf;

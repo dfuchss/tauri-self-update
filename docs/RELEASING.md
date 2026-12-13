@@ -98,3 +98,8 @@ The folder holds what a release holds, plus the `release.json` of the GitHub API
 `releases/latest` (`tag_name`, `html_url` and `assets` with `name`, `browser_download_url`,
 `size`); every download URL is served from the file named like its last path segment. A
 debug build then updates itself, so a newer build of the app can be offered to an older one.
+
+Only a debug build honours the folder. A release build ignores it (with a warning to the `.log` sink) and asks
+GitHub, unless it is built with the plugin's feature `dev-release-dir`, which is for testing a
+release bundle and must never be on in a shipped build (so never build a release with `--all-features`;releases are not signed, so the folder
+could hand the app any program).

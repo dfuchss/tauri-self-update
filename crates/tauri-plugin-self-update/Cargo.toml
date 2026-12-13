@@ -9,6 +9,11 @@ repository.workspace = true
 authors.workspace = true
 links = "tauri-plugin-self-update"
 
+[features]
+# Honours `Builder::dev_release_dir` in a release build too, to test a release bundle against a
+# local folder. Never ship a build with it: the folder could hand the app any program.
+dev-release-dir = []
+
 [dependencies]
 tauri-self-update.workspace = true
 tauri-self-update-protocol.workspace = true
