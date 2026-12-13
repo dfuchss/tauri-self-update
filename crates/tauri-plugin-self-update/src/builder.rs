@@ -58,8 +58,8 @@ impl<R: Runtime> Builder<R> {
     /// the whole update by hand. `None` (the default) uses GitHub.
     ///
     /// Only a debug build honours it, or a release build with the crate feature
-    /// `dev-release-dir` (to test a release bundle); any other build logs a warning and uses
-    /// GitHub. Releases are not signed and the folder brings its own checksums, so a shipped
+    /// `dev-release-dir` (to test a release bundle); any other build writes a warning to the
+    /// [`log`](Self::log) sink and uses GitHub. Releases are not signed and the folder brings its own checksums, so a shipped
     /// build must not install from a folder that anyone who sets its environment can choose.
     #[must_use]
     pub fn dev_release_dir(mut self, dir: Option<PathBuf>) -> Self {
