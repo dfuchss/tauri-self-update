@@ -43,11 +43,11 @@ page instead.
 ```toml
 # src-tauri/Cargo.toml
 [dependencies]
-tauri-plugin-self-update = { git = "https://github.com/dfuchss/tauri-self-update", tag = "v0.1.1" }
+tauri-plugin-self-update = { git = "https://github.com/dfuchss/tauri-self-update", tag = "v0.1.2" }
 
 # the Leptos UI, if you use Leptos
 [dependencies]
-tauri-self-update-leptos = { git = "https://github.com/dfuchss/tauri-self-update", tag = "v0.1.1" }
+tauri-self-update-leptos = { git = "https://github.com/dfuchss/tauri-self-update", tag = "v0.1.2" }
 ```
 
 ### 2. Describe the app once and call the helper first
@@ -143,7 +143,7 @@ All options belong to the plugin `Builder`:
 | `Builder::new(app, repo)` | the app and the GitHub repository to update from | required |
 | `.assets(AssetNaming)` | how release assets are named | the convention below |
 | `.data_dir(PathBuf)` | where state and downloads live (`updater.json`, `updates/`) | the app's data directory |
-| `.dev_release_dir(Option<PathBuf>)` | releases from a local folder instead of GitHub; a debug build then updates itself | `None` (GitHub) |
+| `.dev_release_dir(Option<PathBuf>)` | releases from a local folder instead of GitHub; a debug build then updates itself. Ignored (with a warning) in release builds unless the feature `dev-release-dir` is on | `None` (GitHub) |
 | `.log(LogSink)` | receives the updater's log lines | discarded |
 | `.on_quit(\|app\| ..)` | quits the app when the user applies an update (run your own shutdown, then end the app) | `app.exit(0)` |
 | `.emit_to(label)` | sends status events only to the window with this label | all windows |
@@ -169,12 +169,26 @@ A debug build never replaces itself and never checks by itself: it asks GitHub o
 user clicks "Check now", so running the app during development stays offline. With a
 `dev_release_dir` it behaves like a release build against that folder.
 
+A release build ignores `dev_release_dir`, logs a warning and uses GitHub: releases are not
+signed and the folder brings its own checksums, so whoever could set the folder could make the
+app install any program. To test a release bundle against a folder, build it with the plugin's
+non-default feature `dev-release-dir` (never ship such a build):
+
+```toml
+[features]
+update-testing = ["tauri-plugin-self-update/dev-release-dir"]
+```
+
+The rule follows the build profile of the plugin crate (`debug_assertions`), so do not turn on
+`debug-assertions` for it in a release profile.
+
 ### Trying an update locally
 
 Point `dev_release_dir` at a folder that holds what a release holds (the assets,
 `SHA256SUMS`) plus the `release.json` of GitHub's `releases/latest` response. Every download
 URL is served from the file named like its last path segment. The example app reads the
-folder from `DEMO_DEV_RELEASE_DIR`:
+folder from `DEMO_DEV_RELEASE_DIR` (honoured in debug builds and with the feature
+`dev-release-dir`):
 
 ```rust
 Builder::new(app(), repo)

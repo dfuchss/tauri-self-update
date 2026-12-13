@@ -2567,7 +2567,7 @@ checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 
 [[package]]
 name = "minimal-app"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "tauri",
  "tauri-build",
@@ -4384,7 +4384,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-self-update"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "tauri",
  "tauri-plugin",
@@ -4445,7 +4445,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-self-update"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "plist",
  "serde",
@@ -4459,7 +4459,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-self-update-leptos"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "js-sys",
  "leptos",
@@ -4473,7 +4473,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-self-update-protocol"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
