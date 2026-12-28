@@ -44,11 +44,11 @@ page instead.
 ```toml
 # src-tauri/Cargo.toml
 [dependencies]
-tauri-plugin-self-update = { git = "https://github.com/dfuchss/tauri-self-update", tag = "v0.1.2" }
+tauri-plugin-self-update = { git = "https://github.com/dfuchss/tauri-self-update", tag = "v0.1.3" }
 
 # the Leptos UI, if you use Leptos
 [dependencies]
-tauri-self-update-leptos = { git = "https://github.com/dfuchss/tauri-self-update", tag = "v0.1.2" }
+tauri-self-update-leptos = { git = "https://github.com/dfuchss/tauri-self-update", tag = "v0.1.3" }
 ```
 
 ### 2. Describe the app once and call the helper first
