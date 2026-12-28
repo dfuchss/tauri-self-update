@@ -5,7 +5,8 @@ Self-update for Rust and Tauri v2 apps from GitHub Releases on macOS, Linux and 
 ## How it works
 
 The updater checks the latest release of your GitHub repository (drafts and pre-releases are
-ignored) shortly after startup and every few hours, or when the user asks. If the release is newer, it
+ignored) shortly after startup and every few hours, or when the user asks (an app can also
+[check by hand only](#manual-checks-only)). If the release is newer, it
 downloads the asset for the running machine, verifies it against the release's `SHA256SUMS`
 and stages it next to the installation (`<install>.new-update`); the running installation is
 never written. The UI shows the status ("available", "downloading", "ready"). When the user
@@ -43,11 +44,11 @@ page instead.
 ```toml
 # src-tauri/Cargo.toml
 [dependencies]
-tauri-plugin-self-update = { git = "https://github.com/dfuchss/tauri-self-update", tag = "v0.1.2" }
+tauri-plugin-self-update = { git = "https://github.com/dfuchss/tauri-self-update", tag = "v0.1.3" }
 
 # the Leptos UI, if you use Leptos
 [dependencies]
-tauri-self-update-leptos = { git = "https://github.com/dfuchss/tauri-self-update", tag = "v0.1.2" }
+tauri-self-update-leptos = { git = "https://github.com/dfuchss/tauri-self-update", tag = "v0.1.3" }
 ```
 
 ### 2. Describe the app once and call the helper first
@@ -147,6 +148,22 @@ All options belong to the plugin `Builder`:
 | `.log(LogSink)` | receives the updater's log lines | discarded |
 | `.on_quit(\|app\| ..)` | quits the app when the user applies an update (run your own shutdown, then end the app) | `app.exit(0)` |
 | `.emit_to(label)` | sends status events only to the window with this label | all windows |
+| `.manual_checks_only()` | no automatic checks at all, see [below](#manual-checks-only) | automatic checks the user can turn off |
+
+### Manual checks only
+
+An app that may contact GitHub only when the user asks for it opts out of automatic checks:
+
+```rust
+Builder::new(app(), repo).manual_checks_only().build()
+```
+
+There is no check at startup and no timer, whatever an earlier run stored in `updater.json`, and
+`set_auto_check` has no effect. Only `check_now` asks GitHub and downloads a newer release;
+`apply_update` installs what it staged, also in a later run, without the network.
+`open_release_page` still opens the browser when the user clicks it. The status carries
+`manual_checks_only: true`, and `UpdatesSection` then shows no switch for automatic checks; an
+own UI should do the same. In the core crate it is `UpdaterConfig::manual_checks_only`.
 
 ### Asset names
 
@@ -279,6 +296,7 @@ fn main() {
         location: tauri_self_update::install_location(&app(), cfg!(debug_assertions)),
         data_dir: "/path/to/app/data".into(),
         automatic_checks: !cfg!(debug_assertions),
+        manual_checks_only: false,
     };
     let source = Box::new(GitHubSource::new(&app(), version));
     let updater = Updater::new(config, source, Arc::new(|_line| {}), Arc::new(|_status| {}));

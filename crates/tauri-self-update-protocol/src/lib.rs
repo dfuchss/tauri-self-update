@@ -29,7 +29,8 @@ pub const EVENT_STATUS: &str = "self-update://status";
 pub enum UpdateCommand {
     /// Ask GitHub for the latest release now.
     CheckNow,
-    /// Turn the automatic check on startup and every few hours on or off.
+    /// Turn the automatic check on startup and every few hours on or off. No effect with
+    /// [`UpdateStatus::manual_checks_only`].
     SetAutoCheck {
         /// Whether automatic checks run.
         enabled: bool,
@@ -93,6 +94,10 @@ pub struct UpdateStatus {
     pub relaunches: bool,
     /// The previous [`UpdateCommand::ApplyUpdate`] did not install the update, with the reason.
     pub last_failure: Option<String>,
+    /// The app offers no automatic checks: only [`UpdateCommand::CheckNow`] checks, and a UI
+    /// shows no switch for them.
+    #[serde(default)]
+    pub manual_checks_only: bool,
 }
 
 impl UpdateStatus {
@@ -142,12 +147,22 @@ mod tests {
             manual_reason: None,
             relaunches: false,
             last_failure: None,
+            manual_checks_only: false,
         };
         let json = serde_json::to_string(&status).unwrap();
         assert_eq!(
             json,
-            r#"{"state":{"type":"downloading","version":"0.2.0","percent":5},"auto_check":true,"manual_reason":null,"relaunches":false,"last_failure":null}"#
+            r#"{"state":{"type":"downloading","version":"0.2.0","percent":5},"auto_check":true,"manual_reason":null,"relaunches":false,"last_failure":null,"manual_checks_only":false}"#
         );
         assert!(!status.has_update());
+    }
+
+    #[test]
+    fn a_status_without_manual_checks_only_offers_automatic_checks() {
+        let status: UpdateStatus = serde_json::from_str(
+            r#"{"state":{"type":"idle"},"auto_check":true,"manual_reason":null,"relaunches":false,"last_failure":null}"#,
+        )
+        .unwrap();
+        assert!(!status.manual_checks_only);
     }
 }

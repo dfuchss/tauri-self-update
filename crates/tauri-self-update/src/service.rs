@@ -50,6 +50,11 @@ pub struct UpdaterConfig {
     /// Check on startup and periodically. `false` (e.g. a development build) leaves checking to
     /// an explicit [`UpdateCommand::CheckNow`].
     pub automatic_checks: bool,
+    /// The app offers no automatic checks at all: nothing reaches the network before an
+    /// explicit [`UpdateCommand::CheckNow`], whatever `automatic_checks` and the stored setting
+    /// say, [`UpdateCommand::SetAutoCheck`] has no effect and the status tells the UI to offer
+    /// no switch ([`UpdateStatus::manual_checks_only`]).
+    pub manual_checks_only: bool,
 }
 
 /// What the app has to do after an [`UpdateCommand`].
@@ -159,13 +164,14 @@ impl Updater {
         let settings = files.load_settings();
         let status = UpdateStatus {
             state: UpdateState::Idle,
-            auto_check: settings.auto_check,
+            auto_check: settings.auto_check && !config.manual_checks_only,
             manual_reason: config
                 .location
                 .manual_reason()
                 .map(|reason| native::manual_only_text(&config.app, reason)),
             relaunches: native::RELAUNCHES_AFTER_SWAP,
             last_failure: None,
+            manual_checks_only: config.manual_checks_only,
         };
         let asset_name = config.assets.asset_name(&config.app, &Target::current());
         let page_url = config.repo.latest_release_page();
@@ -195,7 +201,8 @@ impl Updater {
     }
 
     /// Cleans up after the previous run, then checks after a short delay and every few hours
-    /// while automatic checks are on, on a thread of its own.
+    /// while automatic checks are on, on a thread of its own. With
+    /// [`UpdaterConfig::manual_checks_only`] it only cleans up.
     ///
     /// # Errors
     ///
@@ -208,6 +215,10 @@ impl Updater {
                 updater.clean_up_after_previous_run();
                 if updater.shared.config.current_version.is_none() {
                     updater.log("updater off: the app version is no release version");
+                    return;
+                }
+                if updater.shared.config.manual_checks_only {
+                    updater.log("manual checks only");
                     return;
                 }
                 if !updater.shared.config.automatic_checks {
@@ -236,6 +247,9 @@ impl Updater {
                 if let Err(error) = spawned {
                     self.log(&format!("cannot start the update check: {error}"));
                 }
+                UpdaterAction::None
+            }
+            UpdateCommand::SetAutoCheck { .. } if self.shared.config.manual_checks_only => {
                 UpdaterAction::None
             }
             UpdateCommand::SetAutoCheck { enabled } => {
@@ -314,7 +328,11 @@ impl Updater {
         }
     }
 
+    /// The only way to a check nobody asked for.
     fn check_if_due(&self, now: u64) {
+        if self.shared.config.manual_checks_only {
+            return;
+        }
         let settings = lock_ignoring_poison(&self.shared.settings).clone();
         if settings.auto_check && now.saturating_sub(settings.last_check_ms) >= CHECK_INTERVAL_MS {
             self.check();

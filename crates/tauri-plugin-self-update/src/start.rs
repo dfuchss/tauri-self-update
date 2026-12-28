@@ -64,6 +64,7 @@ fn config<R: Runtime>(
         location: tauri_self_update::install_location(&builder.app, debug_build),
         data_dir,
         automatic_checks: !debug_build,
+        manual_checks_only: builder.manual_checks_only,
     })
 }
 
