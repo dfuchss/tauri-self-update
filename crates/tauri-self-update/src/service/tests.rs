@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
 
 use sha2::{Digest as _, Sha256};
 
@@ -10,20 +12,25 @@ use super::*;
 use crate::identity::demo;
 use crate::native::tests::{ASSET, fake_asset, fake_install, verify_staged};
 use crate::source::Download;
+use crate::store::UpdaterSettings;
 
 const DOWNLOADS: &str = "https://github.com/example/demo/releases/download/v0.2.0/";
 
 struct FakeSource {
     release: String,
     files: BTreeMap<String, Vec<u8>>,
+    /// Calls of either method, each of which would reach the network.
+    requests: Arc<AtomicUsize>,
 }
 
 impl ReleaseSource for FakeSource {
     fn latest_release(&self, _repo: &GitHubRepo) -> Result<String, String> {
+        self.requests.fetch_add(1, Ordering::SeqCst);
         Ok(self.release.clone())
     }
 
     fn open(&self, url: &str, _max_bytes: u64) -> Result<Download, String> {
+        self.requests.fetch_add(1, Ordering::SeqCst);
         let bytes = self.files.get(url).ok_or("404")?.clone();
         Ok(Download {
             length: Some(bytes.len() as u64),
@@ -58,7 +65,16 @@ impl Fixture {
     }
 
     fn updater(&self, source: FakeSource, location: InstallLocation, current: &str) -> Updater {
-        let config = UpdaterConfig {
+        Updater::new(
+            self.config(location, current),
+            Box::new(source),
+            Arc::new(|_| {}),
+            Arc::new(|_| {}),
+        )
+    }
+
+    fn config(&self, location: InstallLocation, current: &str) -> UpdaterConfig {
+        UpdaterConfig {
             app: demo(),
             repo: GitHubRepo::new("example", "demo"),
             assets: AssetNaming::custom(|_| Some(ASSET.into())),
@@ -66,8 +82,20 @@ impl Fixture {
             location,
             data_dir: self.data_dir(),
             automatic_checks: true,
+            manual_checks_only: false,
+        }
+    }
+
+    /// An updater with `manual_checks_only` and the number of requests to its source.
+    fn manual_checks_updater(&self) -> (Updater, Arc<AtomicUsize>) {
+        let source = valid_source(self);
+        let requests = Arc::clone(&source.requests);
+        let config = UpdaterConfig {
+            manual_checks_only: true,
+            ..self.config(self.self_updatable(), "0.1.0")
         };
-        Updater::new(config, Box::new(source), Arc::new(|_| {}), Arc::new(|_| {}))
+        let updater = Updater::new(config, Box::new(source), Arc::new(|_| {}), Arc::new(|_| {}));
+        (updater, requests)
     }
 
     fn self_updatable(&self) -> InstallLocation {
@@ -103,6 +131,7 @@ fn source(asset: Vec<u8>, sums: Option<String>) -> FakeSource {
     FakeSource {
         release: release_json("v0.2.0", &assets),
         files,
+        requests: Arc::default(),
     }
 }
 
@@ -362,6 +391,68 @@ fn automatic_checks_follow_the_setting() {
     assert!(last_check > 0);
     let path = Path::new(&fixture.data_dir()).join("updater.json");
     assert!(path.exists());
+}
+
+/// Waits up to ten seconds for `condition`.
+fn wait_for(condition: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !condition() {
+        assert!(Instant::now() < deadline, "timed out");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Starts the updater and waits until its thread has ended, so no timer is left.
+fn start_and_wait(updater: &Updater) {
+    updater.start().unwrap();
+    wait_for(|| Arc::strong_count(&updater.shared) == 1);
+}
+
+#[test]
+fn manual_checks_only_reaches_the_source_on_check_now_alone() {
+    let fixture = Fixture::new();
+    let files = UpdaterFiles::new(fixture.data_dir());
+    let stored = UpdaterSettings {
+        auto_check: true,
+        ..UpdaterSettings::default()
+    };
+    files.save_settings(&stored).unwrap();
+    let (updater, requests) = fixture.manual_checks_updater();
+    assert!(updater.status().manual_checks_only);
+    assert!(!updater.status().auto_check);
+
+    start_and_wait(&updater);
+    assert_eq!(
+        updater.handle(&UpdateCommand::SetAutoCheck { enabled: true }),
+        UpdaterAction::None
+    );
+    assert!(!updater.status().auto_check);
+    updater.check_if_due(CHECK_INTERVAL_MS * 2);
+    assert_eq!(
+        updater.handle(&UpdateCommand::ApplyUpdate),
+        UpdaterAction::None
+    );
+    assert_eq!(updater.status().state, UpdateState::Idle);
+    assert_eq!(requests.load(Ordering::SeqCst), 0);
+
+    assert_eq!(
+        updater.handle(&UpdateCommand::CheckNow),
+        UpdaterAction::None
+    );
+    wait_for(|| updater.status().state == ready("0.2.0"));
+    // The latest release, its checksums and the asset.
+    assert_eq!(requests.load(Ordering::SeqCst), 3);
+    assert_eq!(
+        updater.handle(&UpdateCommand::ApplyUpdate),
+        UpdaterAction::Quit
+    );
+    assert_eq!(requests.load(Ordering::SeqCst), 3);
+
+    // The next run offers the staged update again without asking anyone.
+    let (restarted, requests) = fixture.manual_checks_updater();
+    start_and_wait(&restarted);
+    assert_eq!(restarted.status().state, ready("0.2.0"));
+    assert_eq!(requests.load(Ordering::SeqCst), 0);
 }
 
 #[test]

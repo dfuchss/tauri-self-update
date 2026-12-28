@@ -6,7 +6,8 @@ use tauri_self_update_protocol::{UpdateCommand, UpdateState, UpdateStatus};
 use crate::labels::Labels;
 use crate::status::{send, use_update_status};
 
-/// The updates section: the state, the buttons, the switch for automatic checks and notes.
+/// The updates section: the state, the buttons, the switch for automatic checks (unless the app
+/// checks by hand only) and notes.
 /// Renders nothing while the status is unknown or when the app has no updater. It needs
 /// [`crate::provide_update_status`] above it.
 ///
@@ -50,6 +51,7 @@ fn Details(labels: Labels) -> impl IntoView {
     let auto_check = Signal::derive(move || status.with(|status| status.auto_check));
     let manual_reason = move || status.with(|status| status.manual_reason.clone());
     let relaunches = move || status.with(|status| status.relaunches);
+    let offers_auto_check = move || status.with(|status| !status.manual_checks_only);
     let last_failure = move || status.with(|status| status.last_failure.clone());
     let labels = StoredValue::new(labels);
     let text = move |pick: &dyn Fn(&Labels) -> String| labels.with_value(pick);
@@ -78,15 +80,17 @@ fn Details(labels: Labels) -> impl IntoView {
                     </Show>
                 </div>
             </Row>
-            <label class="frow toggle">
-                <span class="flabel">{move || text(&|labels| labels.auto_check.clone())}</span>
-                <span class="fctl">
-                    <input type="checkbox" class="switch"
-                        prop:checked=move || auto_check.get()
-                        on:change=move |event| send(UpdateCommand::SetAutoCheck { enabled: event_target_checked(&event) }) />
-                    <span class="hint">{move || text(&|labels| labels.auto_check_hint.clone())}</span>
-                </span>
-            </label>
+            <Show when=offers_auto_check>
+                <label class="frow toggle">
+                    <span class="flabel">{move || text(&|labels| labels.auto_check.clone())}</span>
+                    <span class="fctl">
+                        <input type="checkbox" class="switch"
+                            prop:checked=move || auto_check.get()
+                            on:change=move |event| send(UpdateCommand::SetAutoCheck { enabled: event_target_checked(&event) }) />
+                        <span class="hint">{move || text(&|labels| labels.auto_check_hint.clone())}</span>
+                    </span>
+                </label>
+            </Show>
         </div>
         <Show when=ready>
             <p class="note">{move || text(&|labels| apply_note(labels, relaunches()))}</p>

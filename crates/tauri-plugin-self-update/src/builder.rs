@@ -20,6 +20,7 @@ pub struct Builder<R: Runtime> {
     pub(crate) log: LogSink,
     pub(crate) quit: QuitHook<R>,
     pub(crate) emit_to: Option<String>,
+    pub(crate) manual_checks_only: bool,
 }
 
 impl<R: Runtime> Builder<R> {
@@ -36,6 +37,7 @@ impl<R: Runtime> Builder<R> {
             log: Arc::new(|_line| {}),
             quit: Arc::new(|app| app.exit(0)),
             emit_to: None,
+            manual_checks_only: false,
         }
     }
 
@@ -86,6 +88,16 @@ impl<R: Runtime> Builder<R> {
     #[must_use]
     pub fn emit_to(mut self, label: impl Into<String>) -> Self {
         self.emit_to = Some(label.into());
+        self
+    }
+
+    /// No automatic checks at all: no check at startup or later, whatever an earlier run
+    /// stored, and `set_auto_check` has no effect. Nothing reaches the network until the user
+    /// checks by hand (`check_now`); the UI offers no switch for automatic checks. Default:
+    /// automatic checks, which the user can turn off.
+    #[must_use]
+    pub fn manual_checks_only(mut self) -> Self {
+        self.manual_checks_only = true;
         self
     }
 
